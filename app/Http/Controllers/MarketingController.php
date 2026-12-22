@@ -24,8 +24,8 @@ class MarketingController extends Controller
         'contact' => ['Let’s talk about your business.', 'Tell us what you need. We’ll keep your request in our team’s inbox.'],
         'blog' => ['Notes for better business.', 'Product updates and practical guides will appear here as the platform develops.'],
         'help-center' => ['A little help goes a long way.', 'Get started with business setup, permissions and manual subscription payments.'],
-        'privacy-policy' => ['Your privacy matters.', 'This development notice explains the information collected by the current foundation.'],
-        'terms-of-service' => ['Clear expectations. Better relationships.', 'These development terms describe the current service and its limitations.'],
+        'privacy-policy' => ['Your privacy matters.', 'What Tech POS collects, why, who can see it and how long it is kept.'],
+        'terms-of-service' => ['Clear expectations. Better relationships.', 'The terms for using Tech POS in your business.'],
     ];
 
     public function page(string $page = 'home')
