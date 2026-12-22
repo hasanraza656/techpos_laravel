@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\GoodsReceiptController;
 use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\OperationsController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\ProductGroupController;
 use App\Http\Controllers\Api\PurchaseOrderController;
 use App\Http\Controllers\Api\SerialController;
 use App\Http\Controllers\Api\StockCountController;
@@ -18,6 +19,7 @@ Route::prefix('operations')->group(function () {
     Route::get('bootstrap', [OperationsController::class, 'bootstrap']);
     Route::get('products', [ProductController::class, 'index']);
     Route::get('products/{product}', [ProductController::class, 'show']);
+    Route::get('product-groups/{group}', [ProductGroupController::class, 'show']);
     Route::get('categories', [ProductController::class, 'categories']);
     Route::get('customers', [CustomerController::class, 'index']);
     Route::get('customers/{customer}/ledger', [CustomerController::class, 'ledger']);
@@ -48,6 +50,8 @@ Route::prefix('operations')->group(function () {
         Route::post('products/barcodes/generate', [ProductController::class, 'generateBarcodes']);
         Route::post('products', [ProductController::class, 'save']);
         Route::put('products/{product}', [ProductController::class, 'save']);
+        Route::post('product-groups', [ProductGroupController::class, 'store']);
+        Route::put('product-groups/{group}', [ProductGroupController::class, 'update']);
         Route::post('categories', [ProductController::class, 'createCategory']);
         Route::post('customers', [CustomerController::class, 'save']);
         Route::put('customers/{customer}', [CustomerController::class, 'save']);

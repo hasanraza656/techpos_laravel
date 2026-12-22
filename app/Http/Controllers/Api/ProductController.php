@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Operations\Decimal;
 use App\Domain\Operations\OperationScope;
 use App\Domain\Operations\ProductBarcodes;
+use App\Domain\Operations\ProductGroups;
 use App\Domain\Operations\SerialNumbers;
 use App\Http\Controllers\Controller;
 use App\Services\Entitlements;
@@ -39,14 +40,17 @@ class ProductController extends Controller
         $p->plu = $p->plu === null ? null : (int) $p->plu;
         $p->track_expiry = (bool) $p->track_expiry;
         $p->warranty_months = $p->warranty_months === null ? null : (int) $p->warranty_months;
-        unset($p->id,$p->tenant_id,$p->category_id);
+        // Variant products: their group (name and options) and option values; null for other products.
+        $p->group = ProductGroups::summaries($c->tenant->id, [$p->group_id])->get($p->group_id);
+        $p->variant_values = ProductGroups::presentValues($p->variant_values, $p->group['options'] ?? null);
+        unset($p->id,$p->tenant_id,$p->category_id,$p->group_id,$p->variant_key);
 
         return $p;
     }
 
     public function index(Request $r, TenantContext $c, OperationScope $scope)
     {
-        $d = $r->validate(['branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'q' => 'nullable|string|max:180', 'barcode' => 'nullable|string|max:100', 'category' => 'nullable|uuid', 'page' => 'sometimes|integer|min:1', 'per_page' => 'sometimes|integer|min:1|max:100', 'include_inactive' => 'sometimes|boolean']);
+        $d = $r->validate(['branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'q' => 'nullable|string|max:180', 'barcode' => 'nullable|string|max:100', 'category' => 'nullable|uuid', 'group' => 'nullable|uuid', 'page' => 'sometimes|integer|min:1', 'per_page' => 'sometimes|integer|min:1|max:100', 'include_inactive' => 'sometimes|boolean']);
         $b = $scope->branch($d['branch'], 'products.view');
         $w = $scope->warehouse($d['warehouse'], $b->id);
         app(Entitlements::class)->authorize($c->tenant->id, 'inventory');
@@ -69,15 +73,21 @@ class ProductController extends Controller
         if (! empty($d['category'])) {
             $q->where('pc.public_id', $d['category']);
         }
-        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.track_expiry', 'p.serial_tracking', 'p.warranty_months', 'p.warranty_note', 'p.plu', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
+        if (! empty($d['group'])) {
+            $q->whereExists(fn ($s) => $s->selectRaw('1')->from('product_groups as g')->whereColumn('g.id', 'p.group_id')->where('g.tenant_id', $c->tenant->id)->where('g.public_id', $d['group']));
+        }
+        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.track_expiry', 'p.serial_tracking', 'p.warranty_months', 'p.warranty_note', 'p.plu', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'p.group_id', 'p.variant_values', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
         if ($c->allows('products.view_cost', $b->id)) {
             $fields[] = 'p.cost_price';
         }
         $page = $q->select($fields)->orderBy('p.name')->orderBy('p.id')->paginate($d['per_page'] ?? 50);
         $barcodes = DB::table('product_barcodes')->where('tenant_id', $c->tenant->id)->whereIn('product_id', $page->getCollection()->pluck('id'))->get()->groupBy('product_id');
         $media = DB::table('tenant_media')->where('tenant_id', $c->tenant->id)->whereIn('product_id', $page->getCollection()->pluck('id'))->get()->keyBy('product_id');
-        $page->getCollection()->transform(function ($p) use ($barcodes, $media) {
+        $groups = ProductGroups::summaries($c->tenant->id, $page->getCollection()->pluck('group_id'));
+        $page->getCollection()->transform(function ($p) use ($barcodes, $media, $groups) {
             $p->image = TenantMedia::present($media->get($p->id));
+            $p->group = $p->group_id === null ? null : $groups->get($p->group_id);
+            $p->variant_values = ProductGroups::presentValues($p->variant_values, $p->group['options'] ?? null);
             foreach (['selling_price' => 2, 'wholesale_price' => 2, 'tax_rate' => 4, 'reorder_level' => 3, 'stock_quantity' => 3, 'cost_price' => 4] as $f => $scale) {
                 if (isset($p->$f)) {
                     $p->$f = bcadd((string) $p->$f, '0', $scale);
@@ -87,7 +97,7 @@ class ProductController extends Controller
             }$p->plu = $p->plu === null ? null : (int) $p->plu;
             $p->warranty_months = $p->warranty_months === null ? null : (int) $p->warranty_months;
             $p->barcodes = ($barcodes->get($p->id) ?? collect())->map(fn ($b) => ['barcode' => $b->barcode, 'quantity' => bcadd((string) $b->quantity, '0', 3)])->values();
-            unset($p->id);
+            unset($p->id, $p->group_id);
 
             return $p;
         });
@@ -121,6 +131,8 @@ class ProductController extends Controller
             // Optional so older clients and CSV imports keep the stored values when they omit them.
             'plu' => 'sometimes|nullable|integer|min:1|max:'.ProductBarcodes::MAX_PLU, 'track_expiry' => 'sometimes|boolean',
             'serial_tracking' => 'sometimes|in:'.implode(',', SerialNumbers::MODES), 'warranty_months' => 'sometimes|nullable|integer|min:0|max:120', 'warranty_note' => 'sometimes|nullable|string|max:120',
+            // Variant products: echoed back unchanged is fine; changes go through the product group endpoint.
+            'group' => 'sometimes|nullable|uuid', 'variant_values' => 'sometimes|nullable|array',
             'barcodes' => 'present|array|max:20', 'barcodes.*' => 'array:barcode,quantity', 'barcodes.*.barcode' => 'required|string|max:100|distinct', 'barcodes.*.quantity' => 'required|string']);
         if (isset($d['cost_price'])) {
             $d['cost_price'] = Decimal::input($d['cost_price'], 4);
@@ -143,6 +155,7 @@ class ProductController extends Controller
             if ($old) {
                 abort_unless(isset($d['version']) && (int) $d['version'] === (int) $old->version, 409, 'Product changed since you opened it. Reload before saving.');
             }
+            $this->guardVariant($c, $d, $old);
             if (DB::table('products')->where('tenant_id', $c->tenant->id)->where('sku', $d['sku'])->when($old, fn ($q) => $q->where('id', '!=', $old->id))->exists()) {
                 Decimal::fail('sku', 'This SKU already exists.');
             }
@@ -207,7 +220,7 @@ class ProductController extends Controller
                 }
             }
             $row = $d;
-            unset($row['barcodes'],$row['category']);
+            unset($row['barcodes'],$row['category'],$row['group'],$row['variant_values']);
             $row['category_id'] = $category;
             $row['track_stock'] = $d['type'] !== 'service';
             $row['plu'] = $plu;
@@ -235,6 +248,34 @@ class ProductController extends Controller
 
             return response()->json(['public_id' => $saved->public_id, 'version' => $saved->version], $old ? 200 : 201);
         }, 3);
+    }
+
+    /**
+     * A variant keeps its group and option values on product saves (sending them back unchanged is
+     * fine); creating variants or changing their values goes through the product group endpoints.
+     */
+    private function guardVariant(TenantContext $c, array $d, ?object $old): void
+    {
+        $sentGroup = $d['group'] ?? null;
+        $sentValues = $d['variant_values'] ?? null;
+        if (! $old || $old->group_id === null) {
+            if ($sentGroup !== null || $sentValues) {
+                Decimal::fail('variant_values', 'Variants are created from a product group (product with variants).');
+            }
+
+            return;
+        }
+        $group = DB::table('product_groups')->where('tenant_id', $c->tenant->id)->where('id', $old->group_id)->first(['public_id', 'options']);
+        if (array_key_exists('group', $d) && $sentGroup !== $group->public_id) {
+            Decimal::fail('group', 'A variant cannot be moved to another group.');
+        }
+        $stored = ProductGroups::decode($old->variant_values) ?? [];
+        if (array_key_exists('variant_values', $d) && ! ProductGroups::sameValues($sentValues ?? [], $stored)) {
+            Decimal::fail('variant_values', 'Variant options can only be changed from the product group.');
+        }
+        if ($d['active'] && ! $old->active && ! ProductGroups::offered(ProductGroups::decode($group->options), $stored)) {
+            Decimal::fail('active', 'This variant uses an option value that was removed from its group. Add the value back to the group first.');
+        }
     }
 
     /** In-store barcodes (and scale PLUs for weighted products) for label printing. */
