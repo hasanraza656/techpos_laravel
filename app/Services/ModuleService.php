@@ -18,8 +18,8 @@ final class ModuleService
             $included = $states[$f->key]['included'];
             $enabled = $states[$f->key]['enabled'];
             $missing = array_values(array_filter($deps, fn ($d) => ! ($states[$d]['enabled'] ?? false)));
-            $ready = ['pos', 'inventory', 'customers', 'receipts', 'daily_summary', 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases'];
-            $partial = ['offline_basic', 'reports', 'analytics', 'forecasting', 'returns', 'promotions', 'warehouses', 'advanced_permissions', 'bulk_data'];
+            $ready = ['pos', 'inventory', 'customers', 'receipts', 'daily_summary', 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases', 'returns', 'repairs', 'expiry'];
+            $partial = ['offline_basic', 'reports', 'analytics', 'forecasting', 'promotions', 'warehouses', 'advanced_permissions', 'bulk_data'];
             $availability = in_array($f->key, $ready, true) ? 'available' : (in_array($f->key, $partial, true) ? 'partial' : 'planned');
 
             return ['key' => $f->key, 'name' => $f->name, 'category' => $f->category, 'description' => $f->description, 'dependencies' => $deps, 'included' => $included, 'enabled' => $enabled, 'missing_dependencies' => $missing, 'requires_configuration' => (bool) $f->requires_configuration, 'availability' => $availability];

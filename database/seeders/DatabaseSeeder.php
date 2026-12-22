@@ -26,7 +26,7 @@ class DatabaseSeeder extends Seeder
             'purchases' => ['Purchasing', 'Inventory', ['inventory', 'suppliers']], 'suppliers' => ['Suppliers', 'Inventory', []], 'loyalty' => ['Customer loyalty', 'Customers', ['customers']],
             'promotions' => ['Discounts and promotions', 'Sales', ['pos']], 'expenses' => ['Expense tracking', 'Finance', []], 'reports' => ['Advanced reporting', 'Reports', []],
             'returns' => ['Returns and exchanges', 'Sales', ['pos']], 'bulk_data' => ['Import and export', 'Operations', ['inventory']],
-            'batches' => ['Batch tracking', 'Pharmacy', ['inventory']], 'expiry' => ['Expiry tracking', 'Pharmacy', ['batches']],
+            'batches' => ['Batch tracking', 'Pharmacy', ['inventory']], 'expiry' => ['Expiry tracking', 'Pharmacy', ['inventory']],
             'tables' => ['Tables', 'Restaurant', ['pos']], 'kitchen' => ['Kitchen orders', 'Restaurant', ['tables']], 'modifiers' => ['Menu modifiers', 'Restaurant', ['pos']],
             'appointments' => ['Appointments', 'Services', []], 'staff_scheduling' => ['Staff scheduling', 'Services', ['appointments']],
             'stations' => ['Gaming stations', 'Gaming', []], 'session_timers' => ['Session timers', 'Gaming', ['stations']], 'hourly_billing' => ['Hourly billing', 'Gaming', ['session_timers']],
@@ -53,8 +53,8 @@ class DatabaseSeeder extends Seeder
             $this->defaults('plans', ['key' => $key], ['name' => $name, 'description' => $key === 'free' ? 'A useful permanent starting plan.' : 'Monthly '.$name.' entitlements.', 'limits' => json_encode($limits), 'active' => true, 'created_at' => now(), 'updated_at' => now()]);
             $id = DB::table('plans')->where('key', $key)->value('id');
             $this->defaults('plan_prices', ['plan_id' => $id, 'currency' => 'PKR', 'interval' => 'month'], ['amount' => $price, 'created_at' => now(), 'updated_at' => now()]);
-            // Suppliers and purchasing ship on every plan (Free included); admins may re-gate them later.
-            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases', 'repairs']) : [] as $f) {
+            // Suppliers, purchasing, repairs, returns/exchanges and expiry ship on every plan (Free included); admins may re-gate them later.
+            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases', 'repairs', 'returns', 'expiry']) : [] as $f) {
                 $this->defaults('feature_entitlements', ['plan_id' => $id, 'feature_id' => DB::table('features')->where('key', $f)->value('id')], []);
             }
         }
