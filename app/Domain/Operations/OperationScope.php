@@ -19,6 +19,27 @@ final class OperationScope
         return $b;
     }
 
+    /**
+     * Branch ids in which any of the permissions is granted, for filtering branch-bound lists.
+     * Null means no restriction (the owner, or a tenant-wide grant); an empty array means none.
+     */
+    public function branchIds(array $permissions): ?array
+    {
+        if ($this->context->owner) {
+            return null;
+        }
+        $grants = DB::table('user_role_assignments as a')
+            ->join('role_permissions as rp', 'rp.role_id', '=', 'a.role_id')
+            ->join('permissions as p', 'p.id', '=', 'rp.permission_id')
+            ->where('a.tenant_id', $this->context->tenant->id)->where('a.user_id', $this->context->user->id)->whereIn('p.key', $permissions)
+            ->pluck('a.branch_id');
+        if ($grants->contains(fn ($id) => $id === null)) {
+            return null;
+        }
+
+        return $grants->map(fn ($id) => (int) $id)->unique()->values()->all();
+    }
+
     public function warehouse(string $uuid, int $branch): object
     {
         $w = DB::table('warehouses')->where('tenant_id', $this->context->tenant->id)->where('branch_id', $branch)->where('public_id', $uuid)->first();

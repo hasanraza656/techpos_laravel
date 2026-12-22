@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Domain\Operations\CustomerCredit;
+use App\Domain\Operations\SupplierLedger;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 
@@ -20,7 +21,7 @@ class DatabaseSeeder extends Seeder
         $features = [
             'pos' => ['Point of sale', 'Sales', []], 'inventory' => ['Basic inventory', 'Inventory', []], 'customers' => ['Customer directory', 'Customers', []],
             'receipts' => ['Receipts', 'Sales', ['pos']], 'offline_basic' => ['Offline foundation', 'Operations', ['pos']], 'daily_summary' => ['Daily summary', 'Reports', []],
-            'purchases' => ['Purchasing', 'Inventory', ['inventory']], 'suppliers' => ['Suppliers', 'Inventory', []], 'loyalty' => ['Customer loyalty', 'Customers', ['customers']],
+            'purchases' => ['Purchasing', 'Inventory', ['inventory', 'suppliers']], 'suppliers' => ['Suppliers', 'Inventory', []], 'loyalty' => ['Customer loyalty', 'Customers', ['customers']],
             'promotions' => ['Discounts and promotions', 'Sales', ['pos']], 'expenses' => ['Expense tracking', 'Finance', []], 'reports' => ['Advanced reporting', 'Reports', []],
             'returns' => ['Returns and exchanges', 'Sales', ['pos']], 'bulk_data' => ['Import and export', 'Operations', ['inventory']],
             'batches' => ['Batch tracking', 'Pharmacy', ['inventory']], 'expiry' => ['Expiry tracking', 'Pharmacy', ['batches']],
@@ -49,7 +50,8 @@ class DatabaseSeeder extends Seeder
             $this->defaults('plans', ['key' => $key], ['name' => $name, 'description' => $key === 'free' ? 'A useful permanent starting plan.' : 'Monthly '.$name.' entitlements.', 'limits' => json_encode($limits), 'active' => true, 'created_at' => now(), 'updated_at' => now()]);
             $id = DB::table('plans')->where('key', $key)->value('id');
             $this->defaults('plan_prices', ['plan_id' => $id, 'currency' => 'PKR', 'interval' => 'month'], ['amount' => $price, 'created_at' => now(), 'updated_at' => now()]);
-            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit']) : [] as $f) {
+            // Suppliers and purchasing ship on every plan (Free included); admins may re-gate them later.
+            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases']) : [] as $f) {
                 $this->defaults('feature_entitlements', ['plan_id' => $id, 'feature_id' => DB::table('features')->where('key', $f)->value('id')], []);
             }
         }
@@ -79,6 +81,9 @@ class DatabaseSeeder extends Seeder
         }
         foreach (CustomerCredit::PERMISSIONS as $key => [$name, $description]) {
             $this->defaults('permissions', ['key' => $key], ['module' => 'customers', 'name' => $name, 'description' => $description]);
+        }
+        foreach (SupplierLedger::PERMISSIONS as $key => [$name, $description]) {
+            $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
         }
         foreach (['product' => 'Product', 'customer' => 'Customer', 'sale' => 'Sale', 'cashier' => 'Cashier', 'stock' => 'Stock', 'dashboard' => 'Dashboard', 'settings' => 'Settings', 'subscription' => 'Subscription', 'save' => 'Save changes', 'cancel' => 'Cancel'] as $key => $value) {
             $this->defaults('label_translations', ['key' => $key, 'locale' => 'en'], ['section' => in_array($key, ['save', 'cancel']) ? 'actions' : 'navigation', 'value' => $value, 'review_status' => 'reviewed', 'created_at' => now(), 'updated_at' => now()]);

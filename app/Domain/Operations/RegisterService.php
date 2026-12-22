@@ -62,7 +62,10 @@ final class RegisterService
         // Cash khata collections taken into this shift's drawer (ledger amounts are negative).
         $collections = bcsub('0', Decimal::sum(DB::table('customer_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->where('type', 'payment')->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);
 
-        return bcsub(bcadd(bcadd(bcadd($s->opening_float, bcsub((string) $cash, (string) $change, 2), 2), (string) $events, 2), $collections, 2), $refunds, 2);
+        // Cash paid to suppliers from this shift's drawer (ledger amounts are negative on payment rows).
+        $supplierPayments = bcsub('0', Decimal::sum(DB::table('supplier_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->where('type', 'payment')->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);
+
+        return bcsub(bcsub(bcadd(bcadd(bcadd($s->opening_float, bcsub((string) $cash, (string) $change, 2), 2), (string) $events, 2), $collections, 2), $refunds, 2), $supplierPayments, 2);
     }
 
     public function close(TenantContext $c, string $uuid, array $data): object

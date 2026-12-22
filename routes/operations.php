@@ -2,9 +2,12 @@
 
 use App\Http\Controllers\Api\CatalogTransferController;
 use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\GoodsReceiptController;
 use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\OperationsController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\PurchaseOrderController;
+use App\Http\Controllers\Api\SupplierController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('operations')->group(function () {
@@ -15,6 +18,13 @@ Route::prefix('operations')->group(function () {
     Route::get('categories', [ProductController::class, 'categories']);
     Route::get('customers', [CustomerController::class, 'index']);
     Route::get('customers/{customer}/ledger', [CustomerController::class, 'ledger']);
+    Route::get('suppliers', [SupplierController::class, 'index']);
+    Route::get('suppliers/{supplier}/ledger', [SupplierController::class, 'ledger']);
+    Route::get('suppliers/{supplier}/product-costs', [SupplierController::class, 'productCosts']);
+    Route::get('purchase-orders', [PurchaseOrderController::class, 'index']);
+    Route::get('purchase-orders/{order}', [PurchaseOrderController::class, 'show']);
+    Route::get('goods-receipts', [GoodsReceiptController::class, 'index']);
+    Route::get('goods-receipts/{receipt}', [GoodsReceiptController::class, 'show']);
     Route::get('inventory/movements', [OperationsController::class, 'stock']);
     Route::get('sales/{sale}', [OperationsController::class, 'document']);
     Route::get('sales', [OperationsController::class, 'sales']);
@@ -31,6 +41,15 @@ Route::prefix('operations')->group(function () {
         Route::put('customers/{customer}', [CustomerController::class, 'save']);
         Route::post('customers/{customer}/payments', [CustomerController::class, 'payment']);
         Route::post('customers/{customer}/ledger-adjustments', [CustomerController::class, 'adjustment']);
+        Route::post('suppliers', [SupplierController::class, 'save']);
+        Route::put('suppliers/{supplier}', [SupplierController::class, 'save']);
+        Route::post('suppliers/{supplier}/payments', [SupplierController::class, 'payment']);
+        Route::post('suppliers/{supplier}/ledger-adjustments', [SupplierController::class, 'adjustment']);
+        Route::post('purchase-orders', [PurchaseOrderController::class, 'store']);
+        Route::put('purchase-orders/{order}', [PurchaseOrderController::class, 'update']);
+        Route::post('purchase-orders/{order}/place', [PurchaseOrderController::class, 'place']);
+        Route::post('purchase-orders/{order}/cancel', [PurchaseOrderController::class, 'cancel']);
+        Route::post('goods-receipts', [GoodsReceiptController::class, 'store']);
         Route::post('inventory/adjustments', [OperationsController::class, 'adjustment']);
         Route::post('shifts', [OperationsController::class, 'open']);
         Route::post('shifts/{shift}/close', [OperationsController::class, 'close']);
