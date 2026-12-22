@@ -21,14 +21,14 @@ class TenantController extends Controller
             'permissions' => DB::table('permissions')->when(! $c->owner, fn ($q) => $q->whereIn('id', DB::table('user_role_assignments as a')->join('role_permissions as rp', 'rp.role_id', '=', 'a.role_id')->where('a.tenant_id', $c->tenant->id)->where('a.user_id', $c->user->id)->whereNull('a.branch_id')->select('rp.permission_id')))->orderBy('id')->pluck('key'),
             'subscription' => $e->subscription($c->tenant->id), 'plan' => $e->plan($c->tenant->id),
             'currency_locked' => DB::table('inventory_movements')->where('tenant_id', $c->tenant->id)->exists() || DB::table('sales')->where('tenant_id', $c->tenant->id)->exists() || DB::table('register_shifts')->where('tenant_id', $c->tenant->id)->exists(),
-            'branches' => DB::table('branches')->where('tenant_id', $c->tenant->id)->whereNull('deleted_at')->select('public_id', 'name', 'address')->get(),
+            'branches' => DB::table('branches')->where('tenant_id', $c->tenant->id)->whereNull('deleted_at')->select('public_id', 'name', 'address', 'phone')->get(),
             'onboarding' => DB::table('onboarding_progress')->where('tenant_id', $c->tenant->id)->first()];
     }
 
     public function branches(Request $r, TenantContext $c, Entitlements $e)
     {
         $c->authorize('branches.manage');
-        $data = $r->validate(['name' => 'required|string|max:150', 'address' => 'nullable|string|max:255']);
+        $data = $r->validate(['name' => 'required|string|max:150', 'address' => 'nullable|string|max:255', 'phone' => 'nullable|string|max:30']);
 
         return DB::transaction(function () use ($data, $c, $e) {
             DB::table('tenants')->where('id', $c->tenant->id)->lockForUpdate()->first();

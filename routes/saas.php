@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BillingInvoiceController;
+use App\Http\Controllers\Api\BranchSettingsController;
 use App\Http\Controllers\Api\BusinessSetupController;
 use App\Http\Controllers\Api\ConfigurationController;
 use App\Http\Controllers\Api\InvitationController;
@@ -89,6 +91,20 @@ Route::prefix('v1')->group(function () {
                 Route::get('business', [TenantController::class, 'show']);
                 Route::post('business/switch', [TenantController::class, 'switch']);
                 Route::post('branches', [TenantController::class, 'branches'])->middleware('verified');
+                // Settings → Branches & registers (branches.manage for writes; branches.view may read).
+                Route::get('branches/{branch}/registers', [BranchSettingsController::class, 'registers']);
+                Route::get('branches/{branch}/warehouses', [BranchSettingsController::class, 'warehouses']);
+                Route::middleware('verified')->group(function () {
+                    Route::put('branches/{branch}', [BranchSettingsController::class, 'updateBranch']);
+                    Route::delete('branches/{branch}', [BranchSettingsController::class, 'deleteBranch']);
+                    Route::post('branches/{branch}/registers', [BranchSettingsController::class, 'createRegister']);
+                    Route::put('registers/{register}', [BranchSettingsController::class, 'updateRegister']);
+                    Route::post('branches/{branch}/warehouses', [BranchSettingsController::class, 'createWarehouse']);
+                    Route::put('warehouses/{warehouse}', [BranchSettingsController::class, 'updateWarehouse']);
+                });
+                // The business's own subscription invoices (subscriptions.view / subscriptions.manage).
+                Route::get('billing/invoices', [BillingInvoiceController::class, 'index']);
+                Route::get('billing/invoices/{invoice}/document', [BillingInvoiceController::class, 'document']);
                 Route::post('devices', [TenantController::class, 'device']);
             });
         });

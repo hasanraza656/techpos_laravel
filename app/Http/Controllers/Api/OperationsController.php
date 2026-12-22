@@ -44,7 +44,7 @@ class OperationsController extends Controller
             return $b;
         })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view', 'inventory.count', 'repairs.manage'])->isNotEmpty())->values();
         $ids = $branches->pluck('id');
-        $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'address' => ReceiptSettings::branchAddress($b->address), 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
+        $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'address' => ReceiptSettings::branchAddress($b->address), 'phone' => ReceiptSettings::branchPhone($b->phone ?? null), 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
         $map = $branches->keyBy('id');
         $warehouses = DB::table('warehouses')->where('tenant_id', $c->tenant->id)->whereIn('branch_id', $ids)->get()->map(fn ($w) => ['public_id' => $w->public_id, 'name' => $w->name, 'branch' => $map[$w->branch_id]->public_id]);
         $registers = DB::table('registers')->where('tenant_id', $c->tenant->id)->whereIn('branch_id', $ids)->where('active', true)->get()->map(fn ($r) => ['public_id' => $r->public_id, 'name' => $r->name, 'branch' => $map[$r->branch_id]->public_id]);
@@ -52,7 +52,7 @@ class OperationsController extends Controller
         // Resolve module states once; each Entitlements::enabled() call re-reads the plan catalog (6 queries).
         $modules = app(Entitlements::class)->states($c->tenant->id);
         // Read-only receipt branding for printing (also offline). Business-level address; the
-        // client swaps in branches[].address when the sale's branch has one. The logo is always
+        // client swaps in branches[].address / branches[].phone when the sale's branch has them. The logo is always
         // the current one and is never snapshotted.
         $logo = TenantMedia::present(DB::table('tenant_media')->where('tenant_id', $c->tenant->id)->where('slot', 'logo')->first());
         $paper = ReceiptSettings::settings($c->tenant)['receipt']['default_paper'];

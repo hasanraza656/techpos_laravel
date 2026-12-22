@@ -25,7 +25,9 @@ final class RegisterService
         return DB::transaction(function () use ($c, $branch, $data) {
             // Serialize a cashier opening different registers concurrently.
             DB::table('users')->where('id', $c->user->id)->lockForUpdate()->first();
-            $register = DB::table('registers')->where('tenant_id', $c->tenant->id)->where('branch_id', $branch->id)->where('public_id', $data['register'])->where('active', true)->lockForUpdate()->first();
+            // Locks the same row that deactivating a register locks, so a register cannot be
+            // deactivated while a shift is being opened on it (and vice versa).
+            $register = DB::table('registers')->where('tenant_id', $c->tenant->id)->where('branch_id', $branch->id)->where('public_id', $data['register'])->lockForUpdate()->first();
             abort_unless($register, 404, 'Register not found.');
             $float = Decimal::input($data['opening_float']);
             $existing = DB::table('register_shifts')->where('open_key', $data['idempotency_key'])->first();
@@ -33,6 +35,10 @@ final class RegisterService
                 abort_unless($existing->tenant_id === $c->tenant->id && $existing->register_id === $register->id && $existing->user_id === $c->user->id && bccomp($existing->opening_float, $float, 2) === 0, 409, 'Shift key was already used for different details.');
 
                 return $this->present($existing);
+            }
+            // Checked after the replay lookup so a retried, already-opened shift is acknowledged.
+            if (! $register->active) {
+                Decimal::fail('register', 'This register has been deactivated. Choose another register.');
             }
             if (DB::table('register_shifts')->where('register_id', $register->id)->whereNull('closed_at')->exists()) {
                 Decimal::fail('register', 'This register already has an open shift.');

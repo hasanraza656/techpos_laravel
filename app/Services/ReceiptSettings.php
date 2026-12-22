@@ -110,15 +110,18 @@ final class ReceiptSettings
     }
 
     /**
-     * What a receipt prints. The branch address wins over the business address when the branch
-     * has one; phone and email are business-level.
+     * What a receipt prints. The branch address and phone win over the business ones when the
+     * branch has them; email is business-level.
      */
     public static function resolve(Tenant $tenant, ?int $branchId = null): array
     {
         $s = self::settings($tenant)['receipt'];
         $address = $s['address'];
+        $phone = $s['phone'];
         if ($branchId !== null) {
-            $address = self::branchAddress(DB::table('branches')->where('tenant_id', $tenant->id)->where('id', $branchId)->value('address')) ?? $address;
+            $branch = DB::table('branches')->where('tenant_id', $tenant->id)->where('id', $branchId)->first(['address', 'phone']);
+            $address = self::branchAddress($branch?->address) ?? $address;
+            $phone = self::branchPhone($branch?->phone) ?? $phone;
         }
         $tax = $tenant->settings['tax_profile'] ?? [];
         $number = trim((string) ($tax['registration_number'] ?? ''));
@@ -127,7 +130,7 @@ final class ReceiptSettings
         return [
             'display_name' => $s['display_name'] ?? $tenant->name,
             'address' => $address,
-            'phone' => $s['phone'],
+            'phone' => $phone,
             'email' => $s['email'],
             'tax_label' => $name.' No',
             'tax_number' => $s['show_tax_number'] && $number !== '' ? $number : null,
@@ -145,6 +148,11 @@ final class ReceiptSettings
         $address = is_string($address) ? trim($address) : '';
 
         return $address === '' ? null : $address;
+    }
+
+    public static function branchPhone(mixed $phone): ?string
+    {
+        return self::branchAddress($phone);
     }
 
     /** Decodes a sale's stored snapshot; null when the sale predates snapshots or is unreadable. */

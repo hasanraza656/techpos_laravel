@@ -79,6 +79,18 @@ return $states;
         abort_unless($this->enabled($tenantId, $key), 403, 'This module is not enabled or included in your plan.');
     }
 
+    /**
+     * Enforces a limit only when the current plan defines it. assertLimit() reads a missing key
+     * as 0, which suits the always-defined core limits (branches, users) but would block plans
+     * that never meant to cap optional counts such as registers or warehouses.
+     */
+    public function assertDefinedLimit(int $tenantId, string $key, int $current, int $additional = 1): void
+    {
+        if (array_key_exists($key, $this->plan($tenantId)->limits ?? [])) {
+            $this->assertLimit($tenantId, $key, $current, $additional);
+        }
+    }
+
     public function assertLimit(int $tenantId, string $key, int $current, int $additional = 1): void
     {
         $limit = $this->plan($tenantId)->limits[$key] ?? 0;
