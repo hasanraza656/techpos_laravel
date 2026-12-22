@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Operations\Decimal;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant;
+use App\Services\ReceiptSettings;
 use App\Support\Audit;
 use App\Support\TenantContext;
 use Illuminate\Http\Request;
@@ -64,6 +65,31 @@ final class BusinessSetupController extends Controller
             Audit::record('settings.tax_updated', $tenant->id, $tenant->public_id, ['default_rate' => $d['default_rate'], 'tax_inclusive' => $d['tax_inclusive']]);
 
             return ['tax_profile' => $profile];
+        });
+    }
+
+    public function receipt(TenantContext $c)
+    {
+        $c->authorize('settings.manage');
+
+        return ReceiptSettings::settings($c->tenant);
+    }
+
+    public function saveReceipt(Request $r, TenantContext $c)
+    {
+        $c->authorize('settings.manage');
+        $receipt = ReceiptSettings::fromInput($r->validate(ReceiptSettings::rules()));
+
+        return DB::transaction(function () use ($c, $receipt) {
+            $tenant = Tenant::whereKey($c->tenant->id)->lockForUpdate()->firstOrFail();
+            $settings = $tenant->settings ?? [];
+            $before = is_array($settings['receipt'] ?? null) ? $settings['receipt'] : [];
+            $settings['receipt'] = $receipt;
+            $tenant->update(['settings' => $settings]);
+            $changed = array_keys(array_filter($receipt, fn ($v, $k) => $k !== 'updated_at' && (! array_key_exists($k, $before) || $before[$k] !== $v), ARRAY_FILTER_USE_BOTH));
+            Audit::record('settings.receipt_updated', $tenant->id, $tenant->public_id, ['fields' => $changed]);
+
+            return ['receipt' => $receipt, 'source' => 'saved'];
         });
     }
 }

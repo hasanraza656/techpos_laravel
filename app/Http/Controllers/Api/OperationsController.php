@@ -12,6 +12,8 @@ use App\Domain\Operations\StockLedger;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\FinalizeSaleRequest;
 use App\Services\Entitlements;
+use App\Services\ReceiptSettings;
+use App\Services\TenantMedia;
 use App\Support\Audit;
 use App\Support\TenantContext;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -38,15 +40,21 @@ class OperationsController extends Controller
             return $b;
         })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view'])->isNotEmpty())->values();
         $ids = $branches->pluck('id');
-        $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
+        $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'address' => ReceiptSettings::branchAddress($b->address), 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
         $map = $branches->keyBy('id');
         $warehouses = DB::table('warehouses')->where('tenant_id', $c->tenant->id)->whereIn('branch_id', $ids)->get()->map(fn ($w) => ['public_id' => $w->public_id, 'name' => $w->name, 'branch' => $map[$w->branch_id]->public_id]);
         $registers = DB::table('registers')->where('tenant_id', $c->tenant->id)->whereIn('branch_id', $ids)->where('active', true)->get()->map(fn ($r) => ['public_id' => $r->public_id, 'name' => $r->name, 'branch' => $map[$r->branch_id]->public_id]);
         $shift = DB::table('register_shifts')->where('tenant_id', $c->tenant->id)->where('user_id', $c->user->id)->whereNull('closed_at')->first();
         // Resolve module states once; each Entitlements::enabled() call re-reads the plan catalog (6 queries).
         $modules = app(Entitlements::class)->states($c->tenant->id);
+        // Read-only receipt branding for printing (also offline). Business-level address; the
+        // client swaps in branches[].address when the sale's branch has one. The logo is always
+        // the current one and is never snapshotted.
+        $logo = TenantMedia::present(DB::table('tenant_media')->where('tenant_id', $c->tenant->id)->where('slot', 'logo')->first());
+        $paper = ReceiptSettings::settings($c->tenant)['receipt']['default_paper'];
+        $receipt = ReceiptSettings::resolve($c->tenant) + ['logo' => $logo, 'default_paper' => $paper];
 
-        return ['branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false]];
+        return ['receipt' => $receipt, 'logo' => $logo, 'default_paper' => $paper, 'branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false]];
     }
 
     public function open(Request $r, TenantContext $c, OperationScope $scope, RegisterService $s)

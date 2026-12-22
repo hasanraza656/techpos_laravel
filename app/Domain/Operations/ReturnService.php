@@ -3,6 +3,7 @@
 namespace App\Domain\Operations;
 
 use App\Services\Entitlements;
+use App\Services\ReceiptSettings;
 use App\Support\Audit;
 use App\Support\TenantContext;
 use Illuminate\Support\Facades\DB;
@@ -111,6 +112,8 @@ final class ReturnService
             $data[$f] = bcadd((string) $data[$f], '0', 2);
         }
         $data['cash_amount'] = bcsub($data['total'], $data['credit_amount'], 2);$data['cost_reversed'] = bcadd((string) $data['cost_reversed'], '0', 4);
+        // Printed when the return is made; current settings for the return's branch (no snapshot).
+        $data['receipt_header'] = ReceiptSettings::resolve($c->tenant, $r->branch_id);
         $data['lines'] = DB::table('sale_return_lines as r')->join('sale_lines as l', 'l.id', '=', 'r.sale_line_id')->where('r.return_id', $r->id)->select('l.name', 'r.quantity', 'r.total', 'r.tax', 'r.cost_reversed', 'r.restocked')->get();
         if (! $c->allows('products.view_cost', $r->branch_id)) {
             unset($data['cost_reversed']);

@@ -3,6 +3,7 @@
 namespace App\Domain\Operations;
 
 use App\Services\Entitlements;
+use App\Services\ReceiptSettings;
 use App\Support\Audit;
 use App\Support\TenantContext;
 use Carbon\Carbon;
@@ -162,7 +163,10 @@ final class SaleService
                 if (isset($data['client_occurred_at'])) {
                     $data['client_occurred_at'] = Carbon::parse($data['client_occurred_at'])->utc()->toDateTimeString();
                 }
-                $id = DB::table('sales')->insertGetId(['tenant_id' => $c->tenant->id, 'branch_id' => $branch->id, 'warehouse_id' => $warehouse->id, 'shift_id' => $shift->id, 'cashier_id' => $c->user->id, 'customer_id' => $customer?->id, 'public_id' => $uuid, 'idempotency_key' => $uuid, 'payload_hash' => $hash, 'receipt_number' => $receipt, 'currency' => $c->tenant->currency, 'channel' => $data['channel'] ?? 'online', 'device_identifier' => $data['device_identifier'] ?? null, 'local_sequence' => $data['local_sequence'] ?? null, 'payload_version' => 1, 'client_occurred_at' => $data['client_occurred_at'] ?? null, 'finalized_at' => now(), 'subtotal' => $calc['subtotal'], 'line_discount' => $calc['line_discount'], 'cart_discount' => $cart, 'tax_total' => $calc['tax_total'], 'total' => $calc['total'], 'amount_tendered' => $paid, 'change_due' => $change, 'cost_total' => $cost, 'note' => $data['note'] ?? null]);
+                // Reprints show the receipt exactly as issued: snapshot the header at acceptance
+                // (offline-synced sales included). Written once in this INSERT, never updated.
+                $header = ReceiptSettings::encode(ReceiptSettings::resolve($c->tenant, $branch->id));
+                $id = DB::table('sales')->insertGetId(['receipt_header' => $header,'tenant_id' => $c->tenant->id, 'branch_id' => $branch->id, 'warehouse_id' => $warehouse->id, 'shift_id' => $shift->id, 'cashier_id' => $c->user->id, 'customer_id' => $customer?->id, 'public_id' => $uuid, 'idempotency_key' => $uuid, 'payload_hash' => $hash, 'receipt_number' => $receipt, 'currency' => $c->tenant->currency, 'channel' => $data['channel'] ?? 'online', 'device_identifier' => $data['device_identifier'] ?? null, 'local_sequence' => $data['local_sequence'] ?? null, 'payload_version' => 1, 'client_occurred_at' => $data['client_occurred_at'] ?? null, 'finalized_at' => now(), 'subtotal' => $calc['subtotal'], 'line_discount' => $calc['line_discount'], 'cart_discount' => $cart, 'tax_total' => $calc['tax_total'], 'total' => $calc['total'], 'amount_tendered' => $paid, 'change_due' => $change, 'cost_total' => $cost, 'note' => $data['note'] ?? null]);
                 foreach ($lineRows as $row) {
                     DB::table('sale_lines')->insert($row + ['sale_id' => $id]);
                 }
@@ -244,6 +248,9 @@ final class SaleService
         });
         $data['business_name'] = $c->tenant->name;
         $data['branch_name'] = DB::table('branches')->where('id', $sale->branch_id)->value('name');
+        // Sales finalized before receipt snapshots existed print with the current settings.
+        $data['receipt_header'] = ReceiptSettings::snapshot($sale->receipt_header ?? null) ?? ReceiptSettings::resolve($c->tenant, $sale->branch_id);
+        $data['cashier_name'] = DB::table('users')->where('id', $sale->cashier_id)->value('name');
         // Receipt-facing customer; historical sales still show it if the customer was archived later.
         $customer = $sale->customer_id ? DB::table('customers')->where('tenant_id', $c->tenant->id)->where('id', $sale->customer_id)->first(['public_id', 'name', 'phone']) : null;
         $data['customer'] = $customer ? ['public_id' => $customer->public_id, 'name' => $customer->name, 'phone' => $customer->phone, 'balance_before' => null, 'balance_after' => null] : null;

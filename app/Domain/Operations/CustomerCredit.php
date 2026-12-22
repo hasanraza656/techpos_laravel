@@ -3,6 +3,7 @@
 namespace App\Domain\Operations;
 
 use App\Services\Entitlements;
+use App\Services\ReceiptSettings;
 use App\Support\Audit;
 use App\Support\TenantContext;
 use Carbon\Carbon;
@@ -209,6 +210,8 @@ final class CustomerCredit
             'branch' => $row->branch_id ? DB::table('branches')->where('id', $row->branch_id)->value('name') : null,
             // Date part follows the business day (tenant timezone), like sale receipts.
             'receipt_number' => 'TP-PAY-'.$created->copy()->setTimezone($c->tenant->timezone ?: 'UTC')->format('ymd').'-'.strtoupper(str_replace('-', '', $row->public_id)),
+            // Printed when the payment is received: current settings for its branch (no snapshot).
+            'receipt_header' => ReceiptSettings::resolve($c->tenant, $row->branch_id === null ? null : (int) $row->branch_id),
         ]];
     }
 
