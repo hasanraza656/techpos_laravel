@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Operations\Decimal;
 use App\Domain\Operations\OperationScope;
 use App\Domain\Operations\ProductBarcodes;
+use App\Domain\Operations\SerialNumbers;
 use App\Http\Controllers\Controller;
 use App\Services\Entitlements;
 use App\Services\TenantMedia;
@@ -37,6 +38,7 @@ class ProductController extends Controller
         }$p->price_history = DB::table('product_price_history')->where('tenant_id', $c->tenant->id)->where('product_id', $p->id)->orderByDesc('id')->limit(30)->get(['old_price', 'new_price', 'created_at']);
         $p->plu = $p->plu === null ? null : (int) $p->plu;
         $p->track_expiry = (bool) $p->track_expiry;
+        $p->warranty_months = $p->warranty_months === null ? null : (int) $p->warranty_months;
         unset($p->id,$p->tenant_id,$p->category_id);
 
         return $p;
@@ -67,7 +69,7 @@ class ProductController extends Controller
         if (! empty($d['category'])) {
             $q->where('pc.public_id', $d['category']);
         }
-        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.track_expiry', 'p.plu', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
+        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.track_expiry', 'p.serial_tracking', 'p.warranty_months', 'p.warranty_note', 'p.plu', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
         if ($c->allows('products.view_cost', $b->id)) {
             $fields[] = 'p.cost_price';
         }
@@ -82,7 +84,9 @@ class ProductController extends Controller
                 }
             }foreach (['tax_inclusive', 'track_stock', 'track_expiry', 'active'] as $f) {
                 $p->$f = (bool) $p->$f;
-            }$p->plu = $p->plu === null ? null : (int) $p->plu;$p->barcodes = ($barcodes->get($p->id) ?? collect())->map(fn ($b) => ['barcode' => $b->barcode, 'quantity' => bcadd((string) $b->quantity, '0', 3)])->values();
+            }$p->plu = $p->plu === null ? null : (int) $p->plu;
+            $p->warranty_months = $p->warranty_months === null ? null : (int) $p->warranty_months;
+            $p->barcodes = ($barcodes->get($p->id) ?? collect())->map(fn ($b) => ['barcode' => $b->barcode, 'quantity' => bcadd((string) $b->quantity, '0', 3)])->values();
             unset($p->id);
 
             return $p;
@@ -116,6 +120,7 @@ class ProductController extends Controller
         $d = $r->validate(['name' => 'required|string|max:180', 'sku' => 'required|string|max:80', 'alternate_name' => 'nullable|string|max:180', 'brand' => 'nullable|string|max:100', 'category' => 'nullable|uuid', 'description' => 'nullable|string|max:5000', 'type' => 'required|in:standard,weighted,service', 'unit' => 'required|string|max:30', 'cost_price' => $product ? 'sometimes|string' : 'required|string', 'selling_price' => 'required|string', 'wholesale_price' => 'nullable|string', 'tax_rate' => 'required|string', 'tax_inclusive' => 'required|boolean', 'reorder_level' => 'required|string', 'active' => 'required|boolean', 'version' => 'required_with:product|sometimes|integer|min:1',
             // Optional so older clients and CSV imports keep the stored values when they omit them.
             'plu' => 'sometimes|nullable|integer|min:1|max:'.ProductBarcodes::MAX_PLU, 'track_expiry' => 'sometimes|boolean',
+            'serial_tracking' => 'sometimes|in:'.implode(',', SerialNumbers::MODES), 'warranty_months' => 'sometimes|nullable|integer|min:0|max:120', 'warranty_note' => 'sometimes|nullable|string|max:120',
             'barcodes' => 'present|array|max:20', 'barcodes.*' => 'array:barcode,quantity', 'barcodes.*.barcode' => 'required|string|max:100|distinct', 'barcodes.*.quantity' => 'required|string']);
         if (isset($d['cost_price'])) {
             $d['cost_price'] = Decimal::input($d['cost_price'], 4);
@@ -170,6 +175,24 @@ class ProductController extends Controller
                 Decimal::fail('plu', 'This PLU is already used by another product.');
             }
             $trackExpiry = $d['type'] !== 'service' && (array_key_exists('track_expiry', $d) ? filter_var($d['track_expiry'], FILTER_VALIDATE_BOOLEAN) : (bool) ($old?->track_expiry ?? false));
+            // IMEI / serial tracking: whole-unit stock products only, dropped when a product stops
+            // being one (like the PLU). The mode can only change while the product has no stock.
+            $sentTracking = isset($d['serial_tracking']) && $d['serial_tracking'] !== '' ? $d['serial_tracking'] : null;
+            $tracking = $sentTracking ?? ($old?->serial_tracking ?? 'none');
+            if ($d['type'] !== 'standard') {
+                if ($sentTracking !== null && $sentTracking !== 'none') {
+                    Decimal::fail('serial_tracking', 'Only whole-unit stock products can track serial numbers or IMEIs.');
+                }
+                $tracking = 'none';
+            }
+            if ($old && $tracking !== ($old->serial_tracking ?? 'none') && ! SerialNumbers::canChangeMode($c->tenant->id, $old->id)) {
+                Decimal::fail('serial_tracking', 'Serial / IMEI tracking can only be changed while this product has no stock. Remove its stock first.');
+            }
+            // Warranty: omitted keeps the stored values (older clients, CSV imports without the columns).
+            $warrantyMonths = array_key_exists('warranty_months', $d)
+                ? ($d['warranty_months'] === null || $d['warranty_months'] === '' ? null : (int) $d['warranty_months'])
+                : ($old?->warranty_months === null ? null : (int) $old->warranty_months);
+            $warrantyNote = array_key_exists('warranty_note', $d) ? (trim((string) $d['warranty_note']) === '' ? null : trim((string) $d['warranty_note'])) : $old?->warranty_note;
             $category = null;
             if (! empty($d['category'])) {
                 $category = DB::table('product_categories')->where('tenant_id', $c->tenant->id)->where('public_id', $d['category'])->value('id');
@@ -189,6 +212,9 @@ class ProductController extends Controller
             $row['track_stock'] = $d['type'] !== 'service';
             $row['plu'] = $plu;
             $row['track_expiry'] = $trackExpiry;
+            $row['serial_tracking'] = $tracking;
+            $row['warranty_months'] = $warrantyMonths;
+            $row['warranty_note'] = $warrantyNote;
             $row['version'] = ($old?->version ?? 0) + 1;
             $row['updated_at'] = now();
             if ($old) {

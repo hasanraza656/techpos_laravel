@@ -9,6 +9,7 @@ use App\Domain\Operations\RegisterService;
 use App\Domain\Operations\ReportService;
 use App\Domain\Operations\ReturnService;
 use App\Domain\Operations\SaleService;
+use App\Domain\Operations\SerialNumbers;
 use App\Domain\Operations\StockLedger;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\FinalizeSaleRequest;
@@ -96,7 +97,9 @@ class OperationsController extends Controller
 
     public function refund(Request $r, string $sale, TenantContext $c, ReturnService $s)
     {
-        $d = $r->validate(['idempotency_key' => 'required|uuid', 'shift' => 'required|uuid', 'reason' => 'required|string|min:3|max:255', 'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,restock', 'lines.*.product' => 'required|uuid|distinct', 'lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/'], 'lines.*.restock' => 'required|boolean']);
+        $d = $r->validate(['idempotency_key' => 'required|uuid', 'shift' => 'required|uuid', 'reason' => 'required|string|min:3|max:255', 'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,restock,serials', 'lines.*.product' => 'required|uuid|distinct', 'lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/'], 'lines.*.restock' => 'required|boolean',
+            // Serial-numbered lines name the units coming back (one per unit).
+            'lines.*.serials' => SerialNumbers::rules(), 'lines.*.serials.*' => SerialNumbers::itemRules()]);
 
         return response()->json($s->finalize($c, $sale, $d), 201);
     }
@@ -114,7 +117,16 @@ class OperationsController extends Controller
         $fields = ['public_id', 'receipt_number', 'finalized_at', 'total', 'tax_total', 'currency'];
         $q = DB::table('sales')->where('tenant_id', $c->tenant->id)->where('branch_id', $b->id)->where('finalized_at', '>=', $from)->where('finalized_at', '<', $until);
         if (! empty($d['q'])) {
-            $q->where('receipt_number', 'like', '%'.addcslashes($d['q'], '%_\\').'%');
+            $term = '%'.addcslashes($d['q'], '%_\\').'%';
+            $serial = mb_strlen(trim($d['q'])) >= 3 ? '%'.addcslashes(mb_strtoupper(trim($d['q'])), '%_\\').'%' : null;
+            $q->where(function ($s) use ($term, $serial, $c) {
+                $s->where('receipt_number', 'like', $term);
+                if ($serial !== null) {
+                    // Also find the sale by an IMEI / serial number sold on it.
+                    $s->orWhereExists(fn ($e) => $e->selectRaw('1')->from('product_serial_events as e')->join('product_serials as ps', 'ps.id', '=', 'e.product_serial_id')
+                        ->where('e.tenant_id', $c->tenant->id)->where('e.type', 'sold')->where('e.source_type', 'sale')->whereColumn('e.source_id', 'sales.public_id')->where('ps.serial', 'like', $serial));
+                }
+            });
         }
         $page = $q->orderByDesc('id')->select($fields)->paginate(50);
         $page->getCollection()->transform(function ($s) {
@@ -172,10 +184,12 @@ class OperationsController extends Controller
         return $q->select($fields)->orderByDesc('m.id')->paginate(50);
     }
 
-    public function adjustment(Request $r, TenantContext $c, OperationScope $scope, StockLedger $ledger, ExpiryLots $lots)
+    public function adjustment(Request $r, TenantContext $c, OperationScope $scope, StockLedger $ledger, ExpiryLots $lots, SerialNumbers $serials)
     {
         $d = $r->validate(['branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'product' => 'required|uuid', 'quantity' => 'required|string', 'unit_cost' => 'nullable|string', 'type' => 'required|in:opening_stock,adjustment,damage,expiry', 'reason' => 'required|string|min:3|max:255', 'idempotency_key' => 'required|uuid',
-            'expiry_date' => ExpiryLots::dateRules($c->tenant)], ['expiry_date.after_or_equal' => 'This expiry date is too far in the past.']);
+            'expiry_date' => ExpiryLots::dateRules($c->tenant),
+            // Serial-tracked products: the serials received (positive) or written off (negative), one per unit.
+            'serials' => SerialNumbers::rules(), 'serials.*' => SerialNumbers::itemRules()], ['expiry_date.after_or_equal' => 'This expiry date is too far in the past.']);
         $expiry = $d['expiry_date'] ?? null;
         $b = $scope->branch($d['branch'], 'inventory.adjust');
         $w = $scope->warehouse($d['warehouse'], $b->id);
@@ -192,26 +206,37 @@ class OperationsController extends Controller
             Decimal::fail('expiry_date', 'An expiry date can only be recorded when adding stock.');
         }
 
-        return DB::transaction(function () use ($d, $c, $b, $w, $ledger, $lots, $qty, $cost, $expiry) {
+        return DB::transaction(function () use ($d, $c, $b, $w, $ledger, $lots, $serials, $qty, $cost, $expiry) {
             DB::table('branches')->where('id', $b->id)->lockForUpdate()->first();
             $p = DB::table('products')->where('tenant_id', $c->tenant->id)->where('public_id', $d['product'])->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($p, 404);
             if ($p->type === 'standard' && bccomp($qty, bcdiv($qty, '1', 0), 3) !== 0) {
                 Decimal::fail('quantity', 'This product requires whole units.');
             }
+            $serialList = SerialNumbers::prepare($p, $d['serials'] ?? [], $qty, 'serials');
             $old = DB::table('inventory_movements')->where('tenant_id', $c->tenant->id)->where('source_type', 'manual_adjustment')->where('source_id', $d['idempotency_key'])->first();
             if ($old) {
                 $oldExpiry = DB::table('stock_expiry_lots')->where('tenant_id', $c->tenant->id)->where('source_type', 'adjustment')->where('source_id', $d['idempotency_key'])->value('expiry_date');
+                $oldSerials = $serials->forSource($c->tenant->id, 'adjustment', $d['idempotency_key'], bccomp($old->quantity, '0', 3) > 0 ? 'received' : 'written_off')[$p->id] ?? [];
+                $sameSerials = $serialList;
+                sort($oldSerials);
+                sort($sameSerials);
                 abort_unless($old->warehouse_id === $w->id && $old->product_id === $p->id && $old->type === $d['type'] && bccomp($old->quantity, $qty, 3) === 0 && $old->reason === $d['reason'] && ($cost === null || bccomp($old->cost_value, Decimal::multiply($qty, $cost, 4), 4) === 0)
-                    && ($oldExpiry === null ? null : substr((string) $oldExpiry, 0, 10)) === $expiry, 409, 'Adjustment key was used for different details.');
+                    && ($oldExpiry === null ? null : substr((string) $oldExpiry, 0, 10)) === $expiry && $oldSerials === $sameSerials, 409, 'Adjustment key was used for different details.');
 
                 return response()->json(['public_id' => $old->public_id, 'replayed' => true]);
             }
             $ledger->move($c->tenant->id, $b->id, $w->id, $p, $qty, $d['type'], 'manual_adjustment', $d['idempotency_key'], $c->user->id, $d['reason'], $cost);
+            // After the stock balance (locked by the move): branch -> product -> balance -> serials.
+            if (bccomp($qty, '0', 3) > 0) {
+                $serials->receive($c->tenant->id, $b->id, $w->id, $p, $serialList, 'adjustment', $d['idempotency_key'], $c->user->id, mb_substr($d['reason'], 0, 255), 'serials');
+            } else {
+                $serials->writeOff($c->tenant->id, $w->id, $p, $serialList, 'adjustment', $d['idempotency_key'], $c->user->id, mb_substr($d['reason'], 0, 255), 'serials');
+            }
             if ($expiry !== null) {
                 $lots->record($c->tenant->id, $b->id, $w->id, $p, $qty, $expiry, 'adjustment', $d['idempotency_key'], $c->user->id, mb_substr($d['reason'], 0, 255));
             }
-            Audit::record('inventory.adjusted', $c->tenant->id, $d['idempotency_key'], ['product' => $p->public_id, 'quantity' => $qty] + ($expiry !== null ? ['expiry_date' => $expiry] : []));
+            Audit::record('inventory.adjusted', $c->tenant->id, $d['idempotency_key'], ['product' => $p->public_id, 'quantity' => $qty] + ($expiry !== null ? ['expiry_date' => $expiry] : []) + ($serialList ? ['serials' => $serialList] : []));
 
             return response()->json(['message' => 'Inventory movement recorded.'], 201);
         }, 3);
@@ -219,7 +244,7 @@ class OperationsController extends Controller
 
     public function hold(Request $r, TenantContext $c, OperationScope $scope)
     {
-        $d = $r->validate(['branch' => 'required|uuid', 'name' => 'required|string|max:100', 'payload' => 'required|array:lines,customer,cart_discount', 'payload.lines' => 'required|array|min:1|max:200', 'payload.lines.*' => 'array:product,quantity,discount', 'payload.lines.*.product' => 'required|uuid|distinct', 'payload.lines.*.quantity' => 'required|string', 'payload.lines.*.discount' => 'sometimes|string', 'payload.customer' => 'nullable|uuid', 'payload.cart_discount' => 'sometimes|string']);
+        $d = $r->validate(['branch' => 'required|uuid', 'name' => 'required|string|max:100', 'payload' => 'required|array:lines,customer,cart_discount', 'payload.lines' => 'required|array|min:1|max:200', 'payload.lines.*' => 'array:product,quantity,discount,serials', 'payload.lines.*.product' => 'required|uuid|distinct', 'payload.lines.*.serials' => SerialNumbers::rules(), 'payload.lines.*.serials.*' => SerialNumbers::itemRules(), 'payload.lines.*.quantity' => 'required|string', 'payload.lines.*.discount' => 'sometimes|string', 'payload.customer' => 'nullable|uuid', 'payload.cart_discount' => 'sometimes|string']);
         $b = $scope->branch($d['branch'], 'sales.create');
         app(Entitlements::class)->authorize($c->tenant->id, 'pos');
         foreach ($d['payload']['lines'] as $l) {

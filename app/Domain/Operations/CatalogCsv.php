@@ -14,7 +14,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 final class CatalogCsv
 {
-    public const COLUMNS = ['name', 'sku', 'type', 'unit', 'brand', 'description', 'cost_price', 'selling_price', 'wholesale_price', 'tax_rate', 'tax_inclusive', 'reorder_level', 'active', 'barcodes', 'version'];
+    public const COLUMNS = ['name', 'sku', 'type', 'unit', 'brand', 'description', 'cost_price', 'selling_price', 'wholesale_price', 'tax_rate', 'tax_inclusive', 'reorder_level', 'active', 'barcodes', 'version', 'serial_tracking', 'warranty_months', 'warranty_note'];
 
     public function import(TenantContext $c, UploadedFile $file, string $mode, bool $preview): array
     {
@@ -108,7 +108,7 @@ final class CatalogCsv
                                 $data[$key] = $value;
                             }
                         } else {
-                            $data[$key] = $value === '' && in_array($key, ['brand', 'description', 'wholesale_price']) ? null : $value;
+                            $data[$key] = $value === '' && in_array($key, ['brand', 'description', 'wholesale_price', 'warranty_months', 'warranty_note']) ? null : $value;
                         }
                     }
                     $request = Request::create('/catalog-import', 'POST', $data);

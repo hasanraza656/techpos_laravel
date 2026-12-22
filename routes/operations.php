@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\OperationsController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\PurchaseOrderController;
+use App\Http\Controllers\Api\SerialController;
 use App\Http\Controllers\Api\StockCountController;
 use App\Http\Controllers\Api\SupplierController;
 use Illuminate\Support\Facades\Route;
@@ -30,6 +31,8 @@ Route::prefix('operations')->group(function () {
     Route::get('inventory/movements', [OperationsController::class, 'stock']);
     Route::get('expiry', [ExpiryController::class, 'index']);
     Route::get('expiry/alerts', [ExpiryController::class, 'alerts']);
+    Route::get('serials/available', [SerialController::class, 'available']);
+    Route::get('serials/lookup', [SerialController::class, 'lookup']);
     Route::get('stock-counts', [StockCountController::class, 'index']);
     Route::get('stock-counts/{count}', [StockCountController::class, 'show']);
     Route::get('stock-counts/{count}/lines', [StockCountController::class, 'lines']);

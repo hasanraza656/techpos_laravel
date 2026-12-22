@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Domain\Operations\SerialNumbers;
 use Illuminate\Foundation\Http\FormRequest;
 
 class FinalizeSaleRequest extends FormRequest
@@ -15,7 +16,9 @@ class FinalizeSaleRequest extends FormRequest
     {
         return [
             'idempotency_key' => 'required|uuid', 'branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'shift' => 'required|uuid', 'customer' => 'nullable|uuid',
-            'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,discount,price_override,expected_unit_price', 'lines.*.product' => 'required|uuid|distinct',
+            'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,discount,price_override,expected_unit_price,serials', 'lines.*.product' => 'required|uuid|distinct',
+            // IMEIs / serial numbers of the units sold; required (one per unit) for serial-tracked products.
+            'lines.*.serials' => SerialNumbers::rules(), 'lines.*.serials.*' => SerialNumbers::itemRules(),
             'lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/'], 'lines.*.discount' => ['sometimes', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'],
             'lines.*.price_override' => ['sometimes', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'], 'lines.*.expected_unit_price' => ['sometimes', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'],
             'cart_discount' => ['sometimes', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'], 'expected_total' => ['sometimes', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'],

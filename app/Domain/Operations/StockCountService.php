@@ -197,7 +197,7 @@ final class StockCountService
             ->where('l.tenant_id', $c->tenant->id)->where('l.stock_count_id', $count->id)
             ->select([
                 'l.id', 'l.product_id', 'l.expected_quantity', 'l.counted_quantity', 'l.counted_at', 'l.variance_quantity', 'l.unit_cost', 'l.variance_value', 'l.note', 'l.applied_at',
-                'p.public_id as product_public_id', 'p.name as product_name', 'p.sku as product_sku', 'p.type as product_type', 'p.unit as product_unit', 'p.cost_price',
+                'p.public_id as product_public_id', 'p.name as product_name', 'p.sku as product_sku', 'p.type as product_type', 'p.unit as product_unit', 'p.cost_price', 'p.serial_tracking as product_serial_tracking',
                 'pc.name as category_name', 'b.quantity as balance_quantity', 'b.cost_value as balance_cost', 'u.name as counted_by_name',
             ])
             ->selectSub(DB::table('product_barcodes as pb')->whereColumn('pb.product_id', 'p.id')->whereColumn('pb.tenant_id', 'p.tenant_id')->orderBy('pb.id')->limit(1)->select('pb.barcode'), 'barcode');
@@ -229,7 +229,7 @@ final class StockCountService
         return [
             'product' => [
                 'public_id' => $row->product_public_id, 'name' => $row->product_name, 'sku' => $row->product_sku, 'type' => $row->product_type, 'unit' => $row->product_unit,
-                'barcode' => $row->barcode, 'category' => $row->category_name,
+                'barcode' => $row->barcode, 'category' => $row->category_name, 'serial_tracking' => $row->product_serial_tracking ?? 'none',
             ],
             'expected_quantity' => $see ? self::quantity($row->expected_quantity) : null,
             'current_quantity' => $see && $open ? self::quantity($row->balance_quantity ?? '0') : null,
@@ -449,6 +449,14 @@ final class StockCountService
             if ($blocked->isNotEmpty()) {
                 Decimal::fail('lines', 'These products can no longer be counted: '.$blocked->pluck('name')->implode(', ').'. Clear their counted quantity (recount) and try again.');
             }
+            // A quantity-only count cannot say which serial numbers are missing or extra, so it
+            // never adjusts serial-tracked stock; matching counts are fine.
+            $serialVariance = $lines->filter(fn ($l) => SerialNumbers::serialized($products[$l->product_id])
+                && bccomp(bcsub(self::quantity($l->counted_quantity), self::quantity($l->expected_quantity ?? '0'), 3), '0', 3) !== 0);
+            if ($serialVariance->isNotEmpty()) {
+                Decimal::fail('lines', 'Adjust serial items with a stock adjustment that names the serial numbers: '
+                    .$serialVariance->map(fn ($l) => $products[$l->product_id]->name)->implode(', ').'.');
+            }
             $balances = DB::table('stock_balances')->where('tenant_id', $c->tenant->id)->where('warehouse_id', $count->warehouse_id)->whereIn('product_id', $lines->pluck('product_id'))
                 ->orderBy('product_id')->lockForUpdate()->get()->keyBy('product_id');
             $reason = 'Stock count '.$count->number;
@@ -521,7 +529,7 @@ final class StockCountService
 
         return [
             'line' => $row ? $this->line($row, $count, $this->abilities($c, $count)) : null,
-            'product' => ['public_id' => $product->public_id, 'name' => $product->name, 'sku' => $product->sku, 'type' => $product->type, 'track_stock' => (bool) $product->track_stock],
+            'product' => ['public_id' => $product->public_id, 'name' => $product->name, 'sku' => $product->sku, 'type' => $product->type, 'track_stock' => (bool) $product->track_stock, 'serial_tracking' => $product->serial_tracking ?? 'none'],
         ];
     }
 }

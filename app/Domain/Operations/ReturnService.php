@@ -44,7 +44,10 @@ final class ReturnService
             $total = '0.00';
             $tax = '0.00';
             $cost = '0.0000';
-            foreach ($data['lines'] as $line) {
+            // Serials sold on this sale, per product: a line that sold serials must name the ones coming back.
+            $serialNumbers = app(SerialNumbers::class);
+            $sold = $serialNumbers->forSource($c->tenant->id, 'sale', $sale->public_id, 'sold');
+            foreach ($data['lines'] as $i => $line) {
                 $original = $source->get($line['product']);
                 abort_unless($original, 422, 'An item is not part of the original sale.');
                 $qty = Decimal::input($line['quantity'], 3);
@@ -60,6 +63,20 @@ final class ReturnService
                 $remaining = bcsub($original->quantity, $used, 3);
                 if (bccomp($qty, $remaining, 3) > 0) {
                     Decimal::fail('quantity', 'Return exceeds the unreturned quantity for '.$original->name.'.');
+                }
+                $returnedSerials = [];
+                if (isset($sold[$original->product_id])) {
+                    // Matched against the serials sold on this line, so only normalized, not format-checked.
+                    $mode = SerialNumbers::serialized($product) ? $product->serial_tracking : 'serial';
+                    $returnedSerials = SerialNumbers::prepare((object) ['name' => $original->name, 'serial_tracking' => $mode], $line['serials'] ?? [], $qty, "lines.$i.serials", false);
+                } else {
+                    if (! empty($line['serials'])) {
+                        Decimal::fail("lines.$i.serials", 'No serial numbers were sold on this line.');
+                    }
+                    if ((bool) $line['restock'] && (bool) $original->stock_tracked && SerialNumbers::serialized($product)) {
+                        // Restocking units without serials would break the serial count of the stock.
+                        Decimal::fail("lines.$i.restock", $original->name.' now tracks serial numbers. Return it without restocking, then add the units to stock with their serial numbers.');
+                    }
                 }
                 $allocation = function (string $field, int $precision) use ($qty, $remaining, $previous, $original, $used): string {
                     $allocated = Decimal::sum($previous->pluck($field), $precision);
@@ -78,6 +95,10 @@ final class ReturnService
                     $cost = bcadd($cost, $lineCost, 4);
                 } else {
                     $lineCost = '0.0000';
+                }
+                if ($returnedSerials) {
+                    // After the stock balance (locked by the move above): balances -> serials.
+                    $serialNumbers->returned($c->tenant->id, $sale, $original, $product, $returnedSerials, $restocked, $data['idempotency_key'], $c->user->id, $data['reason'], "lines.$i.serials");
                 }
                 $rows[] = ['tenant_id' => $c->tenant->id, 'sale_line_id' => $original->id, 'quantity' => $qty, 'total' => $amount, 'tax' => $lineTax, 'cost_allocated' => $allocatedCost, 'cost_reversed' => $lineCost, 'restocked' => $restocked];
                 $total = bcadd($total, $amount, 2);
@@ -114,7 +135,12 @@ final class ReturnService
         $data['cash_amount'] = bcsub($data['total'], $data['credit_amount'], 2);$data['cost_reversed'] = bcadd((string) $data['cost_reversed'], '0', 4);
         // Printed when the return is made; current settings for the return's branch (no snapshot).
         $data['receipt_header'] = ReceiptSettings::resolve($c->tenant, $r->branch_id);
-        $data['lines'] = DB::table('sale_return_lines as r')->join('sale_lines as l', 'l.id', '=', 'r.sale_line_id')->where('r.return_id', $r->id)->select('l.name', 'r.quantity', 'r.total', 'r.tax', 'r.cost_reversed', 'r.restocked')->get();
+        $serials = app(SerialNumbers::class)->forSource($c->tenant->id, 'sale_return', $r->public_id, 'returned');
+        $data['lines'] = DB::table('sale_return_lines as r')->join('sale_lines as l', 'l.id', '=', 'r.sale_line_id')->where('r.return_id', $r->id)->select('l.name', 'r.quantity', 'r.total', 'r.tax', 'r.cost_reversed', 'r.restocked', 'l.product_id')->get()
+            ->each(function ($line) use ($serials) {
+                $line->serials = $serials[$line->product_id] ?? [];
+                unset($line->product_id);
+            });
         if (! $c->allows('products.view_cost', $r->branch_id)) {
             unset($data['cost_reversed']);
             foreach ($data['lines'] as $line) {
