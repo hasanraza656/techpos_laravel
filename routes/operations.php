@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\CatalogTransferController;
 use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\ExpiryController;
 use App\Http\Controllers\Api\GoodsReceiptController;
 use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\OperationsController;
@@ -27,6 +28,8 @@ Route::prefix('operations')->group(function () {
     Route::get('goods-receipts', [GoodsReceiptController::class, 'index']);
     Route::get('goods-receipts/{receipt}', [GoodsReceiptController::class, 'show']);
     Route::get('inventory/movements', [OperationsController::class, 'stock']);
+    Route::get('expiry', [ExpiryController::class, 'index']);
+    Route::get('expiry/alerts', [ExpiryController::class, 'alerts']);
     Route::get('stock-counts', [StockCountController::class, 'index']);
     Route::get('stock-counts/{count}', [StockCountController::class, 'show']);
     Route::get('stock-counts/{count}/lines', [StockCountController::class, 'lines']);
@@ -39,6 +42,7 @@ Route::prefix('operations')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::post('catalog/import', [CatalogTransferController::class, 'import'])->middleware('throttle:6,1,catalog-import:');
         Route::match(['POST', 'DELETE'], 'products/{product}/image', [MediaController::class, 'product'])->middleware('throttle:30,1,media-products:');
+        Route::post('products/barcodes/generate', [ProductController::class, 'generateBarcodes']);
         Route::post('products', [ProductController::class, 'save']);
         Route::put('products/{product}', [ProductController::class, 'save']);
         Route::post('categories', [ProductController::class, 'createCategory']);
@@ -56,6 +60,7 @@ Route::prefix('operations')->group(function () {
         Route::post('purchase-orders/{order}/cancel', [PurchaseOrderController::class, 'cancel']);
         Route::post('goods-receipts', [GoodsReceiptController::class, 'store']);
         Route::post('inventory/adjustments', [OperationsController::class, 'adjustment']);
+        Route::post('expiry-lots', [ExpiryController::class, 'store']);
         Route::post('stock-counts', [StockCountController::class, 'store']);
         Route::put('stock-counts/{count}/lines', [StockCountController::class, 'saveLines']);
         Route::post('stock-counts/{count}/complete', [StockCountController::class, 'complete']);

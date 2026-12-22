@@ -58,6 +58,8 @@ Route::prefix('v1')->group(function () {
                 Route::put('settings/tax', [BusinessSetupController::class, 'saveTax'])->middleware('verified');
                 Route::get('settings/receipt', [BusinessSetupController::class, 'receipt']);
                 Route::put('settings/receipt', [BusinessSetupController::class, 'saveReceipt'])->middleware('verified');
+                Route::get('settings/inventory', [BusinessSetupController::class, 'inventory']);
+                Route::put('settings/inventory', [BusinessSetupController::class, 'saveInventory'])->middleware('verified');
                 require __DIR__.'/operations.php';
                 require __DIR__.'/intelligence.php';
                 Route::get('invitations', [InvitationController::class, 'index']);

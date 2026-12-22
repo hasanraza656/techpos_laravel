@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Operations\Decimal;
+use App\Domain\Operations\ExpiryLots;
 use App\Domain\Operations\OperationScope;
 use App\Domain\Operations\RegisterService;
 use App\Domain\Operations\ReportService;
@@ -12,6 +13,7 @@ use App\Domain\Operations\StockLedger;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\FinalizeSaleRequest;
 use App\Services\Entitlements;
+use App\Services\InventorySettings;
 use App\Services\ReceiptSettings;
 use App\Services\TenantMedia;
 use App\Support\Audit;
@@ -54,7 +56,9 @@ class OperationsController extends Controller
         $paper = ReceiptSettings::settings($c->tenant)['receipt']['default_paper'];
         $receipt = ReceiptSettings::resolve($c->tenant) + ['logo' => $logo, 'default_paper' => $paper];
 
-        return ['receipt' => $receipt, 'logo' => $logo, 'default_paper' => $paper, 'branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false]];
+        $inventory = ['expiry_warning_days' => InventorySettings::warningDays($c->tenant)];
+
+        return ['receipt' => $receipt, 'logo' => $logo, 'default_paper' => $paper, 'inventory_settings' => $inventory, 'branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false]];
     }
 
     public function open(Request $r, TenantContext $c, OperationScope $scope, RegisterService $s)
@@ -168,9 +172,11 @@ class OperationsController extends Controller
         return $q->select($fields)->orderByDesc('m.id')->paginate(50);
     }
 
-    public function adjustment(Request $r, TenantContext $c, OperationScope $scope, StockLedger $ledger)
+    public function adjustment(Request $r, TenantContext $c, OperationScope $scope, StockLedger $ledger, ExpiryLots $lots)
     {
-        $d = $r->validate(['branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'product' => 'required|uuid', 'quantity' => 'required|string', 'unit_cost' => 'nullable|string', 'type' => 'required|in:opening_stock,adjustment,damage,expiry', 'reason' => 'required|string|min:3|max:255', 'idempotency_key' => 'required|uuid']);
+        $d = $r->validate(['branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'product' => 'required|uuid', 'quantity' => 'required|string', 'unit_cost' => 'nullable|string', 'type' => 'required|in:opening_stock,adjustment,damage,expiry', 'reason' => 'required|string|min:3|max:255', 'idempotency_key' => 'required|uuid',
+            'expiry_date' => ExpiryLots::dateRules($c->tenant)], ['expiry_date.after_or_equal' => 'This expiry date is too far in the past.']);
+        $expiry = $d['expiry_date'] ?? null;
         $b = $scope->branch($d['branch'], 'inventory.adjust');
         $w = $scope->warehouse($d['warehouse'], $b->id);
         app(Entitlements::class)->authorize($c->tenant->id, 'inventory');
@@ -182,9 +188,11 @@ class OperationsController extends Controller
             Decimal::fail('quantity', 'Damage and expiry must remove stock.');
         }if (bccomp($qty, '0', 3) > 0 && $cost === null) {
             Decimal::fail('unit_cost', 'Positive stock receipts require their actual unit cost.');
+        }if ($expiry !== null && bccomp($qty, '0', 3) <= 0) {
+            Decimal::fail('expiry_date', 'An expiry date can only be recorded when adding stock.');
         }
 
-        return DB::transaction(function () use ($d, $c, $b, $w, $ledger, $qty, $cost) {
+        return DB::transaction(function () use ($d, $c, $b, $w, $ledger, $lots, $qty, $cost, $expiry) {
             DB::table('branches')->where('id', $b->id)->lockForUpdate()->first();
             $p = DB::table('products')->where('tenant_id', $c->tenant->id)->where('public_id', $d['product'])->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($p, 404);
@@ -193,12 +201,17 @@ class OperationsController extends Controller
             }
             $old = DB::table('inventory_movements')->where('tenant_id', $c->tenant->id)->where('source_type', 'manual_adjustment')->where('source_id', $d['idempotency_key'])->first();
             if ($old) {
-                abort_unless($old->warehouse_id === $w->id && $old->product_id === $p->id && $old->type === $d['type'] && bccomp($old->quantity, $qty, 3) === 0 && $old->reason === $d['reason'] && ($cost === null || bccomp($old->cost_value, Decimal::multiply($qty, $cost, 4), 4) === 0), 409, 'Adjustment key was used for different details.');
+                $oldExpiry = DB::table('stock_expiry_lots')->where('tenant_id', $c->tenant->id)->where('source_type', 'adjustment')->where('source_id', $d['idempotency_key'])->value('expiry_date');
+                abort_unless($old->warehouse_id === $w->id && $old->product_id === $p->id && $old->type === $d['type'] && bccomp($old->quantity, $qty, 3) === 0 && $old->reason === $d['reason'] && ($cost === null || bccomp($old->cost_value, Decimal::multiply($qty, $cost, 4), 4) === 0)
+                    && ($oldExpiry === null ? null : substr((string) $oldExpiry, 0, 10)) === $expiry, 409, 'Adjustment key was used for different details.');
 
                 return response()->json(['public_id' => $old->public_id, 'replayed' => true]);
             }
             $ledger->move($c->tenant->id, $b->id, $w->id, $p, $qty, $d['type'], 'manual_adjustment', $d['idempotency_key'], $c->user->id, $d['reason'], $cost);
-            Audit::record('inventory.adjusted', $c->tenant->id, $d['idempotency_key'], ['product' => $p->public_id, 'quantity' => $qty]);
+            if ($expiry !== null) {
+                $lots->record($c->tenant->id, $b->id, $w->id, $p, $qty, $expiry, 'adjustment', $d['idempotency_key'], $c->user->id, mb_substr($d['reason'], 0, 255));
+            }
+            Audit::record('inventory.adjusted', $c->tenant->id, $d['idempotency_key'], ['product' => $p->public_id, 'quantity' => $qty] + ($expiry !== null ? ['expiry_date' => $expiry] : []));
 
             return response()->json(['message' => 'Inventory movement recorded.'], 201);
         }, 3);

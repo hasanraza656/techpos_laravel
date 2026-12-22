@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Operations\Decimal;
+use App\Domain\Operations\ExpiryLots;
 use App\Domain\Operations\OperationScope;
 use App\Domain\Operations\StockLedger;
 use App\Domain\Operations\SupplierLedger;
@@ -94,8 +95,9 @@ class GoodsReceiptController extends Controller
         $warehouse = DB::table('warehouses')->where('id', $g->warehouse_id)->first(['public_id', 'name']);
         $order = $g->purchase_order_id ? DB::table('purchase_orders')->where('id', $g->purchase_order_id)->first(['public_id', 'number', 'status']) : null;
         $lines = DB::table('goods_receipt_lines as l')->join('products as p', 'p.id', '=', 'l.product_id')->leftJoin('purchase_order_lines as pl', 'pl.id', '=', 'l.purchase_order_line_id')
+            ->leftJoin('stock_expiry_lots as x', fn ($j) => $j->on('x.tenant_id', '=', 'l.tenant_id')->on('x.product_id', '=', 'l.product_id')->where('x.source_type', 'goods_receipt')->where('x.source_id', $g->public_id))
             ->where('l.tenant_id', $c->tenant->id)->where('l.goods_receipt_id', $g->id)->orderBy('l.position')->orderBy('l.id')
-            ->get(['l.quantity', 'l.unit_cost', 'l.line_total', 'p.public_id as product', 'p.name', 'p.sku', 'pl.public_id as purchase_order_line']);
+            ->get(['l.quantity', 'l.unit_cost', 'l.line_total', 'p.public_id as product', 'p.name', 'p.sku', 'pl.public_id as purchase_order_line', 'x.expiry_date']);
         // Immutable ledger rows, so the balances stay stable on reprint.
         $entries = DB::table('supplier_ledger')->where('tenant_id', $c->tenant->id)->where('goods_receipt_id', $g->id)->orderBy('id')->get();
         $purchase = $entries->firstWhere('type', 'purchase');
@@ -115,21 +117,24 @@ class GoodsReceiptController extends Controller
                 'product' => ['public_id' => $l->product, 'name' => $l->name, 'sku' => $l->sku],
                 'quantity' => bcadd((string) $l->quantity, '0', 3), 'unit_cost' => bcadd((string) $l->unit_cost, '0', 4), 'line_total' => SupplierLedger::money($l->line_total),
                 'purchase_order_line' => $l->purchase_order_line,
+                'expiry_date' => $l->expiry_date === null ? null : substr((string) $l->expiry_date, 0, 10),
             ])->values()->all(),
             'total' => Decimal::sum($lines->pluck('line_total')->map(fn ($v) => (string) $v)),
             'payment' => $payment ? ['public_id' => $payment->public_id, 'method' => $payment->method, 'amount' => bcsub('0', SupplierLedger::money($payment->amount), 2), 'reference' => $payment->reference] : null,
         ];
     }
 
-    public function store(Request $r, TenantContext $c, OperationScope $scope, StockLedger $stock, SupplierLedger $ledger)
+    public function store(Request $r, TenantContext $c, OperationScope $scope, StockLedger $stock, SupplierLedger $ledger, ExpiryLots $expiry)
     {
         $d = $r->validate([
             'supplier' => 'required|uuid', 'branch' => 'required|uuid', 'warehouse' => 'required|uuid', 'purchase_order' => 'nullable|uuid',
             'supplier_invoice_reference' => 'nullable|string|max:120', 'supplier_invoice_date' => 'nullable|date_format:Y-m-d', 'note' => 'nullable|string|max:1000',
-            'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,unit_cost,purchase_order_line',
+            'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,unit_cost,purchase_order_line,expiry_date',
             // One line per product: a receipt posts one stock movement per product.
             'lines.*.product' => 'required|uuid|distinct', 'lines.*.quantity' => ['required', 'string', 'regex:'.PurchaseOrderController::QUANTITY],
             'lines.*.unit_cost' => ['required', 'string', 'regex:'.PurchaseOrderController::COST], 'lines.*.purchase_order_line' => 'nullable|uuid|distinct',
+            // Optional expiry date of the received stock; recorded as an expiry lot (basic expiry tracking).
+            'lines.*.expiry_date' => ExpiryLots::dateRules($c->tenant),
             'payment' => 'nullable|array:method,amount,reference,shift', 'payment.method' => 'required_with:payment|in:cash,bank_transfer,external_card',
             'payment.amount' => ['required_with:payment', 'string', 'regex:'.self::MONEY], 'payment.reference' => 'nullable|string|min:4|max:120', 'payment.shift' => 'nullable|uuid',
             'idempotency_key' => 'required|uuid',
@@ -175,7 +180,7 @@ class GoodsReceiptController extends Controller
         };
 
         try {
-            $g = DB::transaction(function () use ($c, $d, $b, $w, $supplier, $pay, $hash, $key, $replay, $stock, $ledger) {
+            $g = DB::transaction(function () use ($c, $d, $b, $w, $supplier, $pay, $hash, $key, $replay, $stock, $ledger, $expiry) {
                 // Lock order: branch, shift, products (by id), purchase order, stock balances, supplier.
                 DB::table('branches')->where('id', $b->id)->lockForUpdate()->first();
                 if ($old = $replay()) {
@@ -239,13 +244,16 @@ class GoodsReceiptController extends Controller
                         }
                     }
                     $cost = Decimal::input($l['unit_cost'], 4);
-                    $lines[] = ['product' => $p, 'quantity' => $qty, 'unit_cost' => $cost, 'line_total' => Decimal::multiply($qty, $cost, 2), 'order_line' => $orderLine];
+                    $lines[] = ['product' => $p, 'quantity' => $qty, 'unit_cost' => $cost, 'line_total' => Decimal::multiply($qty, $cost, 2), 'order_line' => $orderLine, 'expiry_date' => $l['expiry_date'] ?? null];
                 }
                 $uuid = (string) Str::uuid();
                 // Date part follows the business day (tenant timezone), like sale receipts.
                 $number = 'TP-GRN-'.now($c->tenant->timezone ?: 'UTC')->format('ymd').'-'.strtoupper(str_replace('-', '', $uuid));
                 foreach ($lines as $line) {
                     $stock->move($c->tenant->id, $b->id, $w->id, $line['product'], $line['quantity'], 'goods_receipt', 'goods_receipt', $uuid, $c->user->id, 'Goods receipt '.$number, $line['unit_cost']);
+                    if ($line['expiry_date'] !== null) {
+                        $expiry->record($c->tenant->id, $b->id, $w->id, $line['product'], $line['quantity'], $line['expiry_date'], 'goods_receipt', $uuid, $c->user->id, 'Goods receipt '.$number);
+                    }
                 }
                 $id = DB::table('goods_receipts')->insertGetId([
                     'tenant_id' => $c->tenant->id, 'public_id' => $uuid, 'number' => $number, 'supplier_id' => $supplier->id, 'branch_id' => $b->id, 'warehouse_id' => $w->id,

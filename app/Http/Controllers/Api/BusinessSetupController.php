@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Domain\Operations\Decimal;
 use App\Http\Controllers\Controller;
 use App\Models\Tenant;
+use App\Services\InventorySettings;
 use App\Services\ReceiptSettings;
 use App\Support\Audit;
 use App\Support\TenantContext;
@@ -90,6 +91,29 @@ final class BusinessSetupController extends Controller
             Audit::record('settings.receipt_updated', $tenant->id, $tenant->public_id, ['fields' => $changed]);
 
             return ['receipt' => $receipt, 'source' => 'saved'];
+        });
+    }
+
+    public function inventory(TenantContext $c)
+    {
+        $c->authorize('settings.manage');
+
+        return InventorySettings::settings($c->tenant);
+    }
+
+    public function saveInventory(Request $r, TenantContext $c)
+    {
+        $c->authorize('settings.manage');
+        $inventory = InventorySettings::fromInput($r->validate(InventorySettings::rules()));
+
+        return DB::transaction(function () use ($c, $inventory) {
+            $tenant = Tenant::whereKey($c->tenant->id)->lockForUpdate()->firstOrFail();
+            $settings = $tenant->settings ?? [];
+            $settings['inventory'] = $inventory;
+            $tenant->update(['settings' => $settings]);
+            Audit::record('settings.inventory_updated', $tenant->id, $tenant->public_id, ['expiry_warning_days' => $inventory['expiry_warning_days']]);
+
+            return ['inventory' => $inventory, 'source' => 'saved'];
         });
     }
 }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Domain\Operations\Decimal;
 use App\Domain\Operations\OperationScope;
+use App\Domain\Operations\ProductBarcodes;
 use App\Http\Controllers\Controller;
 use App\Services\Entitlements;
 use App\Services\TenantMedia;
@@ -34,6 +35,8 @@ class ProductController extends Controller
                 $p->$field = bcadd((string) $p->$field, '0', $scale);
             }
         }$p->price_history = DB::table('product_price_history')->where('tenant_id', $c->tenant->id)->where('product_id', $p->id)->orderByDesc('id')->limit(30)->get(['old_price', 'new_price', 'created_at']);
+        $p->plu = $p->plu === null ? null : (int) $p->plu;
+        $p->track_expiry = (bool) $p->track_expiry;
         unset($p->id,$p->tenant_id,$p->category_id);
 
         return $p;
@@ -64,7 +67,7 @@ class ProductController extends Controller
         if (! empty($d['category'])) {
             $q->where('pc.public_id', $d['category']);
         }
-        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
+        $fields = ['p.id', 'p.public_id', 'p.name', 'p.alternate_name', 'p.sku', 'p.brand', 'p.type', 'p.unit', 'p.selling_price', 'p.wholesale_price', 'p.tax_rate', 'p.tax_inclusive', 'p.track_stock', 'p.track_expiry', 'p.plu', 'p.active', 'p.reorder_level', 'p.version', 'p.updated_at', 'pc.public_id as category', 'pc.name as category_name', DB::raw('COALESCE(sb.quantity,0) as stock_quantity')];
         if ($c->allows('products.view_cost', $b->id)) {
             $fields[] = 'p.cost_price';
         }
@@ -77,9 +80,9 @@ class ProductController extends Controller
                 if (isset($p->$f)) {
                     $p->$f = bcadd((string) $p->$f, '0', $scale);
                 }
-            }foreach (['tax_inclusive', 'track_stock', 'active'] as $f) {
+            }foreach (['tax_inclusive', 'track_stock', 'track_expiry', 'active'] as $f) {
                 $p->$f = (bool) $p->$f;
-            }$p->barcodes = ($barcodes->get($p->id) ?? collect())->map(fn ($b) => ['barcode' => $b->barcode, 'quantity' => bcadd((string) $b->quantity, '0', 3)])->values();
+            }$p->plu = $p->plu === null ? null : (int) $p->plu;$p->barcodes = ($barcodes->get($p->id) ?? collect())->map(fn ($b) => ['barcode' => $b->barcode, 'quantity' => bcadd((string) $b->quantity, '0', 3)])->values();
             unset($p->id);
 
             return $p;
@@ -111,6 +114,8 @@ class ProductController extends Controller
         $c->authorize($product ? 'products.edit' : 'products.create');
         app(Entitlements::class)->authorize($c->tenant->id, 'inventory');
         $d = $r->validate(['name' => 'required|string|max:180', 'sku' => 'required|string|max:80', 'alternate_name' => 'nullable|string|max:180', 'brand' => 'nullable|string|max:100', 'category' => 'nullable|uuid', 'description' => 'nullable|string|max:5000', 'type' => 'required|in:standard,weighted,service', 'unit' => 'required|string|max:30', 'cost_price' => $product ? 'sometimes|string' : 'required|string', 'selling_price' => 'required|string', 'wholesale_price' => 'nullable|string', 'tax_rate' => 'required|string', 'tax_inclusive' => 'required|boolean', 'reorder_level' => 'required|string', 'active' => 'required|boolean', 'version' => 'required_with:product|sometimes|integer|min:1',
+            // Optional so older clients and CSV imports keep the stored values when they omit them.
+            'plu' => 'sometimes|nullable|integer|min:1|max:'.ProductBarcodes::MAX_PLU, 'track_expiry' => 'sometimes|boolean',
             'barcodes' => 'present|array|max:20', 'barcodes.*' => 'array:barcode,quantity', 'barcodes.*.barcode' => 'required|string|max:100|distinct', 'barcodes.*.quantity' => 'required|string']);
         if (isset($d['cost_price'])) {
             $d['cost_price'] = Decimal::input($d['cost_price'], 4);
@@ -154,6 +159,17 @@ class ProductController extends Controller
             if ($old && $d['type'] !== $old->type && DB::table('inventory_movements')->where('tenant_id', $c->tenant->id)->where('product_id', $old->id)->exists()) {
                 Decimal::fail('type', 'Products with stock history cannot change stock type.');
             }
+            // PLU only means something for weighted products (scale barcodes); it is dropped when a
+            // product stops being weighted and rejected when sent for any other type.
+            if (array_key_exists('plu', $d) && $d['plu'] !== null && $d['type'] !== 'weighted') {
+                Decimal::fail('plu', 'Only weighted products can have a PLU.');
+            }
+            $plu = $d['type'] === 'weighted' ? (array_key_exists('plu', $d) ? $d['plu'] : $old?->plu) : null;
+            $plu = $plu === null ? null : (int) $plu;
+            if ($plu !== null && DB::table('products')->where('tenant_id', $c->tenant->id)->where('plu', $plu)->when($old, fn ($q) => $q->where('id', '!=', $old->id))->exists()) {
+                Decimal::fail('plu', 'This PLU is already used by another product.');
+            }
+            $trackExpiry = $d['type'] !== 'service' && (array_key_exists('track_expiry', $d) ? filter_var($d['track_expiry'], FILTER_VALIDATE_BOOLEAN) : (bool) ($old?->track_expiry ?? false));
             $category = null;
             if (! empty($d['category'])) {
                 $category = DB::table('product_categories')->where('tenant_id', $c->tenant->id)->where('public_id', $d['category'])->value('id');
@@ -171,6 +187,8 @@ class ProductController extends Controller
             unset($row['barcodes'],$row['category']);
             $row['category_id'] = $category;
             $row['track_stock'] = $d['type'] !== 'service';
+            $row['plu'] = $plu;
+            $row['track_expiry'] = $trackExpiry;
             $row['version'] = ($old?->version ?? 0) + 1;
             $row['updated_at'] = now();
             if ($old) {
@@ -191,5 +209,19 @@ class ProductController extends Controller
 
             return response()->json(['public_id' => $saved->public_id, 'version' => $saved->version], $old ? 200 : 201);
         }, 3);
+    }
+
+    /** In-store barcodes (and scale PLUs for weighted products) for label printing. */
+    public function generateBarcodes(Request $r, TenantContext $c, ProductBarcodes $barcodes)
+    {
+        $c->authorize('products.edit');
+        app(Entitlements::class)->authorize($c->tenant->id, 'inventory');
+        $d = $r->validate(['products' => 'required|array|min:1|max:500', 'products.*' => 'required|uuid'], ['products.max' => 'Generate barcodes for at most 500 products at a time.']);
+        // Checked here rather than with `distinct`, which is quadratic on 500 items.
+        if (count(array_unique($d['products'])) !== count($d['products'])) {
+            Decimal::fail('products', 'Each product can appear only once.');
+        }
+
+        return ['results' => $barcodes->generate($c, array_values($d['products']))];
     }
 }
