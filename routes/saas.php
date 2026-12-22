@@ -32,6 +32,7 @@ Route::prefix('v1')->group(function () {
             Route::post('invitations/{token}/accept', [InvitationController::class, 'accept'])->middleware(['verified', 'throttle:10,1']);
             Route::get('account/sessions', [AccountController::class, 'sessions']);
             Route::get('account/two-factor', [TwoFactorController::class, 'status']);
+            Route::put('account/preferences', [AccountController::class, 'preferences'])->middleware('throttle:30,1');
             Route::middleware(['verified', 'throttle:10,1'])->group(function () {
                 Route::post('account/two-factor/setup', [TwoFactorController::class, 'setup']);
                 Route::post('account/two-factor/confirm', [TwoFactorController::class, 'confirm']);

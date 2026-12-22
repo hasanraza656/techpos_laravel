@@ -16,6 +16,9 @@ final class ReceiptSettings
 
     public const PAPERS = ['58', '80', 'a4'];
 
+    /** Receipt label language; both = bilingual English / Urdu labels. */
+    public const LANGUAGES = ['en', 'ur', 'both'];
+
     /** Free-text fields that may span several printed lines. */
     private const MULTILINE = ['address', 'header_note', 'policy', 'footer_message'];
 
@@ -34,6 +37,7 @@ final class ReceiptSettings
             'footer_message' => 'present|nullable|string|max:300',
             'show_customer' => 'required|boolean',
             'default_paper' => 'required|in:'.implode(',', self::PAPERS),
+            'language' => 'required|in:'.implode(',', self::LANGUAGES),
         ];
     }
 
@@ -42,7 +46,7 @@ final class ReceiptSettings
     {
         return ['show_logo' => true, 'display_name' => null, 'address' => null, 'phone' => null, 'email' => null,
             'show_tax_number' => true, 'header_note' => null, 'policy' => null, 'footer_message' => self::DEFAULT_FOOTER,
-            'show_customer' => true, 'default_paper' => '80', 'updated_at' => null];
+            'show_customer' => true, 'default_paper' => '80', 'language' => 'en', 'updated_at' => null];
     }
 
     /**
@@ -79,7 +83,7 @@ final class ReceiptSettings
             if (in_array($key, ['show_logo', 'show_tax_number', 'show_customer'], true)) {
                 // A validated "0" string would otherwise be truthy in the SPA.
                 $out[$key] = filter_var($value, FILTER_VALIDATE_BOOLEAN);
-            } elseif ($key === 'default_paper') {
+            } elseif ($key === 'default_paper' || $key === 'language') {
                 $out[$key] = (string) $value;
             } else {
                 $out[$key] = self::text($value, in_array($key, self::MULTILINE, true));
@@ -132,6 +136,7 @@ final class ReceiptSettings
             'footer_message' => $s['footer_message'],
             'show_logo' => (bool) $s['show_logo'],
             'show_customer' => (bool) $s['show_customer'],
+            'language' => $s['language'],
         ];
     }
 

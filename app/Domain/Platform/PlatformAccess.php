@@ -90,6 +90,6 @@ final class PlatformAccess
 
     public function identity(User $user): array
     {
-        return array_merge($user->toArray(), ['platform_access' => $this->enter($user)]);
+        return array_merge($user->toArray(), ['locale' => $user->locale, 'platform_access' => $this->enter($user)]);
     }
 }

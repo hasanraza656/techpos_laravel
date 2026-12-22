@@ -41,7 +41,7 @@ class ReceiptSettingsTest extends TestCase
     private function settings(array $overrides = []): array
     {
         return array_replace(['show_logo' => true, 'display_name' => 'Mubeen Electronics', 'address' => 'Shop 4, Main Bazar, Lahore', 'phone' => '0300-1234567', 'email' => 'shop@example.test',
-            'show_tax_number' => true, 'header_note' => null, 'policy' => 'Exchange within 7 days with receipt.', 'footer_message' => 'Thank you!', 'show_customer' => true, 'default_paper' => '80'], $overrides);
+            'show_tax_number' => true, 'header_note' => null, 'policy' => 'Exchange within 7 days with receipt.', 'footer_message' => 'Thank you!', 'show_customer' => true, 'default_paper' => '80', 'language' => 'en'], $overrides);
     }
 
     private function save(array $overrides = [])
@@ -94,7 +94,7 @@ class ReceiptSettingsTest extends TestCase
         $this->getJson('/api/v1/settings/receipt')->assertOk()->assertExactJson(['source' => 'defaults', 'receipt' => [
             'show_logo' => true, 'display_name' => null, 'address' => 'Shop 4, Main Bazar, Lahore', 'phone' => '0300-1112223', 'email' => null,
             'show_tax_number' => true, 'header_note' => null, 'policy' => null, 'footer_message' => 'Thank you for shopping with us!',
-            'show_customer' => true, 'default_paper' => '80', 'updated_at' => null,
+            'show_customer' => true, 'default_paper' => '80', 'language' => 'en', 'updated_at' => null,
         ]]);
         $this->getJson('/api/v1/operations/bootstrap')->assertOk()->assertJsonPath('receipt.display_name', 'Mubeen Store')
             ->assertJsonPath('receipt.address', 'Shop 4, Main Bazar, Lahore')->assertJsonPath('receipt.footer_message', 'Thank you for shopping with us!');
@@ -111,7 +111,7 @@ class ReceiptSettingsTest extends TestCase
 
     public function test_put_validates_normalizes_audits_and_round_trips(): void
     {
-        $this->putJson('/api/v1/settings/receipt', ['show_logo' => true])->assertUnprocessable()->assertJsonValidationErrors(['display_name', 'address', 'phone', 'email', 'show_tax_number', 'header_note', 'policy', 'footer_message', 'show_customer', 'default_paper']);
+        $this->putJson('/api/v1/settings/receipt', ['show_logo' => true])->assertUnprocessable()->assertJsonValidationErrors(['display_name', 'address', 'phone', 'email', 'show_tax_number', 'header_note', 'policy', 'footer_message', 'show_customer', 'default_paper', 'language']);
         $this->save(['email' => 'not-an-email', 'default_paper' => '72', 'display_name' => str_repeat('a', 81), 'policy' => str_repeat('p', 601), 'footer_message' => str_repeat('f', 301), 'header_note' => str_repeat('h', 201), 'phone' => str_repeat('1', 41), 'address' => str_repeat('x', 256), 'show_logo' => 'maybe'])
             ->assertUnprocessable()->assertJsonValidationErrors(['email', 'default_paper', 'display_name', 'policy', 'footer_message', 'header_note', 'phone', 'address', 'show_logo']);
         $this->assertArrayNotHasKey('receipt', $this->tenant->fresh()->settings ?? []);
@@ -166,7 +166,7 @@ class ReceiptSettingsTest extends TestCase
         $boot = $this->getJson('/api/v1/operations/bootstrap')->assertOk();
         $this->assertSame(['display_name' => 'Mubeen Electronics', 'address' => 'Shop 4, Main Bazar, Lahore', 'phone' => '0300-1234567', 'email' => 'shop@example.test',
             'tax_label' => 'Tax No', 'tax_number' => null, 'header_note' => 'Open 10am–10pm', 'policy' => 'Exchange within 7 days with receipt.', 'footer_message' => 'Thank you!',
-            'show_logo' => true, 'show_customer' => true, 'logo' => ['public_id' => $logo, 'url' => '/api/v1/media/'.$logo, 'width' => 300, 'height' => 120], 'default_paper' => '58'], $boot->json('receipt'));
+            'show_logo' => true, 'show_customer' => true, 'language' => 'en', 'logo' => ['public_id' => $logo, 'url' => '/api/v1/media/'.$logo, 'width' => 300, 'height' => 120], 'default_paper' => '58'], $boot->json('receipt'));
         $this->assertSame($logo, $boot->json('logo.public_id'));
         $this->assertSame('58', $boot->json('default_paper'));
         $this->assertSame('Plot 9, Liberty Market', $boot->json('branches.0.address'));
@@ -265,5 +265,19 @@ class ReceiptSettingsTest extends TestCase
         $this->postJson("/api/v1/operations/customers/$customer/payments", ['branch' => $this->branch, 'shift' => $shift, 'method' => 'cash', 'amount' => '50.00', 'idempotency_key' => (string) Str::uuid()])
             ->assertSuccessful()->assertJsonPath('payment.receipt_header.footer_message', 'Return footer')->assertJsonPath('payment.receipt_header.address', 'Branch Road 1')
             ->assertJsonPath('payment.receipt_header.show_customer', true);
+    }
+
+    public function test_receipt_language_is_validated_exposed_and_snapshotted_per_sale(): void
+    {
+        $this->save(['language' => 'fr'])->assertUnprocessable()->assertJsonValidationErrors(['language']);
+        $this->save(['language' => 'both'])->assertOk()->assertJsonPath('receipt.language', 'both');
+        $this->getJson('/api/v1/operations/bootstrap')->assertOk()->assertJsonPath('receipt.language', 'both');
+        $p = $this->product();
+        $shift = $this->shift();
+        $sale = $this->postJson('/api/v1/operations/sales', $this->sale($p, $shift))->assertCreated()->assertJsonPath('receipt_header.language', 'both')->json('public_id');
+        $this->save(['language' => 'ur'])->assertOk();
+        // Reprints keep the language the sale was issued with; new sales take the new one.
+        $this->getJson("/api/v1/operations/sales/$sale")->assertOk()->assertJsonPath('receipt_header.language', 'both');
+        $this->postJson('/api/v1/operations/sales', $this->sale($p, $shift))->assertCreated()->assertJsonPath('receipt_header.language', 'ur');
     }
 }

@@ -11,6 +11,9 @@ use Illuminate\Support\Str;
 
 class AccountController extends Controller
 {
+    /** Interface languages the app is translated into. */
+    public const UI_LOCALES = ['en', 'ur'];
+
     public function sessions(Request $r)
     {
         return ['sessions' => DB::table('sessions')->where('user_id', $r->user()->id)->where('last_activity', '>=', now()->subMinutes(config('session.lifetime'))->timestamp)->orderByDesc('last_activity')->get()->map(fn ($s) => ['public_id' => AccountSecurity::sessionHash($s->id), 'ip' => $s->ip_address, 'user_agent' => $s->user_agent, 'last_active_at' => gmdate('c', $s->last_activity), 'is_current' => hash_equals($s->id, $r->session()->getId())]),
@@ -67,5 +70,15 @@ class AccountController extends Controller
         });
 
         return ['message' => 'Device access revoked. A new sign-in is required.'];
+    }
+
+    /** Interface preferences. locale null = follow the business default language. */
+    public function preferences(Request $r)
+    {
+        $d = $r->validate(['locale' => 'present|nullable|in:'.implode(',', self::UI_LOCALES)]);
+        $r->user()->forceFill(['locale' => $d['locale']])->save();
+        Audit::record('account.preferences_updated', null, $r->user()->public_id, ['locale' => $d['locale']]);
+
+        return ['locale' => $d['locale']];
     }
 }
