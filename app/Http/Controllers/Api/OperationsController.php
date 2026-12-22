@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Domain\Operations\Decimal;
+use App\Domain\Operations\ExchangeService;
 use App\Domain\Operations\ExpiryLots;
 use App\Domain\Operations\OperationScope;
 use App\Domain\Operations\RegisterService;
@@ -99,9 +100,50 @@ class OperationsController extends Controller
     {
         $d = $r->validate(['idempotency_key' => 'required|uuid', 'shift' => 'required|uuid', 'reason' => 'required|string|min:3|max:255', 'lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,restock,serials', 'lines.*.product' => 'required|uuid|distinct', 'lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/'], 'lines.*.restock' => 'required|boolean',
             // Serial-numbered lines name the units coming back (one per unit).
-            'lines.*.serials' => SerialNumbers::rules(), 'lines.*.serials.*' => SerialNumbers::itemRules()]);
+            'lines.*.serials' => SerialNumbers::rules(), 'lines.*.serials.*' => SerialNumbers::itemRules()] + self::refundRules('refunds') + [
+                // Khata / store-credit refund of a walk-in sale goes to this customer.
+                'customer' => 'sometimes|nullable|uuid',
+            ]);
 
         return response()->json($s->finalize($c, $sale, $d), 201);
+    }
+
+    /** Optional refund method rows; without them the server refunds by the default mix. */
+    private static function refundRules(string $key): array
+    {
+        return [$key => 'sometimes|array|min:1|max:10', "$key.*" => 'required|array:method,amount,reference', "$key.*.method" => 'required|in:'.implode(',', ReturnService::REFUND_METHODS),
+            "$key.*.amount" => ['required', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'], "$key.*.reference" => 'nullable|string|max:120'];
+    }
+
+    public function refundPreview(Request $r, string $sale, TenantContext $c, ReturnService $s)
+    {
+        $d = $r->validate(['lines' => 'required|array|min:1|max:200', 'lines.*' => 'required|array:product,quantity,restock,serials', 'lines.*.product' => 'required|uuid|distinct', 'lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/']]);
+
+        return $s->preview($c, $sale, $d);
+    }
+
+    public function exchange(Request $r, TenantContext $c, ExchangeService $s)
+    {
+        $sale = [];
+        foreach ((new FinalizeSaleRequest)->rules() as $key => $rule) {
+            if (str_starts_with($key, 'lines') || in_array($key, ['warehouse', 'customer', 'cart_discount', 'expected_total', 'note', 'credit_override_reason'], true)) {
+                $sale["new_sale.$key"] = $rule;
+            }
+        }
+        $d = $r->validate(['idempotency_key' => 'required|uuid', 'branch' => 'required|uuid', 'shift' => 'required|uuid', 'sale' => 'required|uuid', 'reason' => 'required|string|min:3|max:255',
+            'return_lines' => 'required|array|min:1|max:200', 'return_lines.*' => 'required|array:product,quantity,restock,serials', 'return_lines.*.product' => 'required|uuid|distinct', 'return_lines.*.quantity' => ['required', 'string', 'regex:/^\d{1,7}(?:\.\d{1,3})?$/'], 'return_lines.*.restock' => 'sometimes|boolean',
+            'return_lines.*.serials' => SerialNumbers::rules(), 'return_lines.*.serials.*' => SerialNumbers::itemRules(),
+            'new_sale' => 'required|array:warehouse,customer,lines,cart_discount,expected_total,note,credit_override_reason',
+            'settlement' => 'sometimes|array:payments,refunds', 'settlement.payments' => 'sometimes|array|max:10', 'settlement.payments.*' => 'required|array:method,amount,reference', 'settlement.payments.*.method' => 'required|in:cash,external_card,bank_transfer,credit',
+            'settlement.payments.*.amount' => ['required', 'string', 'regex:/^\d{1,10}(?:\.\d{1,2})?$/'], 'settlement.payments.*.reference' => 'nullable|string|max:120',
+        ] + $sale + self::refundRules('settlement.refunds'));
+
+        return response()->json($s->create($c, $d), 201);
+    }
+
+    public function exchangeDocument(string $exchange, TenantContext $c, ExchangeService $s)
+    {
+        return $s->show($c, $exchange);
     }
 
     public function returnDocument(string $return, TenantContext $c, ReturnService $s)

@@ -71,10 +71,14 @@ final class CustomerCredit
     public function assertChargeable(TenantContext $c, object $customer, int $branchId, string $amount, ?string $overrideReason): bool
     {
         $limit = self::money($customer->credit_limit);
+        $after = bcadd(self::money($customer->balance), $amount, 2);
+        if (bccomp($after, '0', 2) <= 0) {
+            // Fully covered by the customer's store credit (a negative balance left by khata refunds).
+            return false;
+        }
         if (bccomp($limit, '0', 2) <= 0) {
             Decimal::fail('payments', 'Credit is not enabled for this customer.');
         }
-        $after = bcadd(self::money($customer->balance), $amount, 2);
         if (bccomp($after, self::MAX, 2) > 0) {
             Decimal::fail('payments', 'Customer balance exceeds the supported limit.');
         }
@@ -99,14 +103,19 @@ final class CustomerCredit
         return bccomp($left, '0', 2) > 0 ? $left : '0.00';
     }
 
-    /** Appends one entry to the locked customer's ledger and refreshes the cached balance. */
-    public function append(TenantContext $c, object $customer, string $type, string $amount, string $key, string $hash, array $extra = []): object
+    /**
+     * Appends one entry to the locked customer's ledger and refreshes the cached balance.
+     * A balance below zero is store credit the business owes the customer: only an explicit khata
+     * refund (`$allowNegative`) may create or grow it, by that refund's own amount. Entries that
+     * raise the balance (e.g. a credit sale paid from store credit) are always allowed.
+     */
+    public function append(TenantContext $c, object $customer, string $type, string $amount, string $key, string $hash, array $extra = [], bool $allowNegative = false): object
     {
         $after = bcadd(self::money($customer->balance), $amount, 2);
-        if (bccomp($after, '0', 2) < 0) {
+        if (bccomp($after, '0', 2) < 0 && bccomp($amount, '0', 2) < 0 && ! $allowNegative) {
             Decimal::fail('amount', 'The customer balance cannot become negative.');
         }
-        if (bccomp($after, self::MAX, 2) > 0) {
+        if (bccomp($after, '-'.self::MAX, 2) < 0 || bccomp($after, self::MAX, 2) > 0) {
             Decimal::fail('amount', 'Customer balance exceeds the supported limit.');
         }
         $row = array_merge(['branch_id' => null, 'shift_id' => null, 'method' => null, 'reference' => null, 'sale_id' => null, 'return_id' => null, 'note' => null, 'override_reason' => null], $extra, [
@@ -247,7 +256,8 @@ final class CustomerCredit
                 if ($note === null || mb_strlen($note) < 5) {
                     Decimal::fail('note', 'Explain the adjustment in at least 5 characters.');
                 }
-                if (bccomp(bcadd(self::money($customer->balance), $amount, 2), '0', 2) < 0) {
+                // Store credit (a negative balance) may be reduced towards zero, never grown here.
+                if (bccomp($amount, '0', 2) < 0 && bccomp(bcadd(self::money($customer->balance), $amount, 2), '0', 2) < 0) {
                     Decimal::fail('amount', 'This adjustment would make the balance negative. Current balance: '.self::money($customer->balance).'.');
                 }
             }

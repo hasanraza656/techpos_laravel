@@ -338,8 +338,9 @@ class OperationalCoreTest extends TestCase
         $refund = ['idempotency_key' => (string) Str::uuid(), 'shift' => $shift, 'reason' => 'Return requested', 'lines' => [['product' => $p, 'quantity' => '1.000', 'restock' => true]]];
         $this->postJson('/api/v1/operations/sales/'.$sale.'/returns', $refund)->assertForbidden();
         $this->enableReturns();
-        $this->postJson('/api/v1/operations/sales/'.$sale.'/returns', $refund)->assertUnprocessable();
-        $this->assertDatabaseCount('sale_returns', 0);
+        // Card-paid sales can be returned now (2C-3): refunded back to the card by default.
+        $this->postJson('/api/v1/operations/sales/'.$sale.'/returns', $refund)->assertCreated()->assertJsonPath('refunds.0.method', 'card')->assertJsonPath('refunds.0.amount', '100.00')->assertJsonPath('cash_amount', '0.00');
+        $this->assertDatabaseCount('sale_returns', 1);
         $this->travel(400)->days();
         $this->getJson('/api/v1/operations/sales/'.$sale)->assertForbidden();
         $this->getJson('/api/v1/operations/reports/summary?branch='.$this->branch.'&from='.now()->subDays(400)->toDateString())->assertUnprocessable();

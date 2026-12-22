@@ -43,6 +43,9 @@ Route::prefix('operations')->group(function () {
     Route::get('sales', [OperationsController::class, 'sales']);
     Route::get('reports/summary', [OperationsController::class, 'summary']);
     Route::get('returns/{return}', [OperationsController::class, 'returnDocument']);
+    Route::get('exchanges/{exchange}', [OperationsController::class, 'exchangeDocument']);
+    // Read-only quote of a return (amounts and default refund mix); writes nothing.
+    Route::post('sales/{sale}/returns/preview', [OperationsController::class, 'refundPreview']);
     Route::get('held-sales', [OperationsController::class, 'held']);
     Route::middleware('verified')->group(function () {
         Route::post('catalog/import', [CatalogTransferController::class, 'import'])->middleware('throttle:6,1,catalog-import:');
@@ -77,6 +80,7 @@ Route::prefix('operations')->group(function () {
         Route::post('shifts/{shift}/cash-events', [OperationsController::class, 'cash']);
         Route::post('sales', [OperationsController::class, 'sale']);
         Route::post('sales/{sale}/returns', [OperationsController::class, 'refund']);
+        Route::post('exchanges', [OperationsController::class, 'exchange']);
         Route::post('sync', [OperationsController::class, 'sync'])->middleware('throttle:30,1');
         Route::post('held-sales', [OperationsController::class, 'hold']);
         Route::delete('held-sales/{held}', [OperationsController::class, 'discard']);

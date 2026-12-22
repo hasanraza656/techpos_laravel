@@ -57,8 +57,14 @@ final class RegisterService
         $change = Decimal::sum(DB::table('sales')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->select('change_due')->cursor()->map(fn ($r) => (string) $r->change_due));
         $events = Decimal::sum(DB::table('cash_events')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->select('amount')->cursor()->map(fn ($r) => (string) $r->amount));
 
-        // Only the cash part of a return leaves the drawer; the khata part reduced the customer's balance.
-        $refunds = Decimal::sum(DB::table('sale_returns')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->select('total', 'credit_amount')->cursor()->map(fn ($r) => bcsub((string) $r->total, (string) $r->credit_amount, 2)));
+        // Only the cash refunds of returns leave the drawer: khata refunds reduced the customer's
+        // balance, card/bank/wallet refunds were paid outside it and exchange value paid a new sale.
+        // Returns made before refund methods existed have no refund rows: their cash part is total - credit_amount.
+        $cashRows = [];
+        foreach (DB::table('sale_return_refunds as f')->join('sale_returns as r', 'r.id', '=', 'f.return_id')->where('r.tenant_id', $tenant)->where('r.branch_id', $s->branch_id)->where('r.shift_id', $shift)->where('f.tenant_id', $tenant)->select('f.return_id', 'f.method', 'f.amount')->cursor() as $row) {
+            $cashRows[$row->return_id] = bcadd($cashRows[$row->return_id] ?? '0.00', $row->method === 'cash' ? (string) $row->amount : '0', 2);
+        }
+        $refunds = Decimal::sum(DB::table('sale_returns')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->select('id', 'total', 'credit_amount')->cursor()->map(fn ($r) => $cashRows[$r->id] ?? bcsub((string) $r->total, (string) $r->credit_amount, 2)));
         // Cash khata collections taken into this shift's drawer (ledger amounts are negative).
         $collections = bcsub('0', Decimal::sum(DB::table('customer_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->where('type', 'payment')->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);
 
