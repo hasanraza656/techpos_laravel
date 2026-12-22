@@ -91,7 +91,8 @@ final class ReportService
         $exchangesCount = DB::table('exchanges')->where('tenant_id', $c->tenant->id)->where('branch_id', $branch->id)->where('created_at', '>=', $from)->where('created_at', '<', $until)->count();
         $collections = '0.00';
         $collectionsCash = '0.00';
-        foreach (DB::table('customer_ledger')->where('tenant_id', $c->tenant->id)->where('branch_id', $branch->id)->where('type', 'payment')->where('created_at', '>=', $from)->where('created_at', '<', $until)->select('method', 'amount')->cursor() as $p) {
+        // Khata payments and repair advances (deposits) received in this branch.
+        foreach (DB::table('customer_ledger')->where('tenant_id', $c->tenant->id)->where('branch_id', $branch->id)->whereIn('type', ['payment', 'deposit'])->where('created_at', '>=', $from)->where('created_at', '<', $until)->select('method', 'amount')->cursor() as $p) {
             $amount = bcsub('0', (string) $p->amount, 2);
             $collections = bcadd($collections, $amount, 2);
             if ($p->method === 'cash') {

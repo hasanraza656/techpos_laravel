@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Domain\Operations\CustomerCredit;
+use App\Domain\Operations\RepairService;
 use App\Domain\Operations\StockCountService;
 use App\Domain\Operations\SupplierLedger;
 use Illuminate\Database\Seeder;
@@ -39,6 +40,7 @@ class DatabaseSeeder extends Seeder
         $features['builtin_intelligence'] = ['Built-in Intelligence', 'Reports', ['daily_summary']];
         // Appended after the slices below so plan inclusion lists stay unchanged; entitled to every plan explicitly.
         $features['customer_credit'] = ['Customer credit (khata)', 'Customers', ['customers']];
+        $features['repairs'] = ['Repair tickets', 'Sales', ['pos', 'customers']];
         foreach ($features as $key => [$name,$category,$deps]) {
             $this->defaults('features', ['key' => $key], ['name' => $name, 'category' => $category, 'description' => $name.' capability. Entitlement does not indicate workflow implementation.', 'dependencies' => json_encode($deps), 'requires_configuration' => in_array($key, ['integrations', 'ai_framework'])]);
         }
@@ -52,7 +54,7 @@ class DatabaseSeeder extends Seeder
             $id = DB::table('plans')->where('key', $key)->value('id');
             $this->defaults('plan_prices', ['plan_id' => $id, 'currency' => 'PKR', 'interval' => 'month'], ['amount' => $price, 'created_at' => now(), 'updated_at' => now()]);
             // Suppliers and purchasing ship on every plan (Free included); admins may re-gate them later.
-            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases']) : [] as $f) {
+            foreach ($isNewPlan ? array_unique([...$included, 'builtin_intelligence', 'customer_credit', 'suppliers', 'purchases', 'repairs']) : [] as $f) {
                 $this->defaults('feature_entitlements', ['plan_id' => $id, 'feature_id' => DB::table('features')->where('key', $f)->value('id')], []);
             }
         }
@@ -87,6 +89,9 @@ class DatabaseSeeder extends Seeder
             $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
         }
         foreach (StockCountService::PERMISSIONS as $key => [$name, $description]) {
+            $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
+        }
+        foreach (RepairService::PERMISSIONS as $key => [$name, $description]) {
             $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
         }
         foreach (['product' => 'Product', 'customer' => 'Customer', 'sale' => 'Sale', 'cashier' => 'Cashier', 'stock' => 'Stock', 'dashboard' => 'Dashboard', 'settings' => 'Settings', 'subscription' => 'Subscription', 'save' => 'Save changes', 'cancel' => 'Cancel'] as $key => $value) {

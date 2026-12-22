@@ -302,12 +302,15 @@ final class CustomerCredit
         $returns = DB::table('sale_returns')->where('tenant_id', $c->tenant->id)->whereIn('id', $rows->pluck('return_id')->filter()->unique())->pluck('public_id', 'id');
         $branches = DB::table('branches')->where('tenant_id', $c->tenant->id)->whereIn('id', $rows->pluck('branch_id')->filter()->unique())->pluck('name', 'id');
         $actors = DB::table('users')->whereIn('id', $rows->pluck('actor_id')->unique())->pluck('name', 'id');
+        $tickets = DB::table('repair_tickets')->where('tenant_id', $c->tenant->id)->whereIn('id', $rows->pluck('repair_ticket_id')->filter()->unique())->get(['id', 'public_id', 'number'])->keyBy('id');
 
         return $rows->map(fn ($r) => [
             'public_id' => $r->public_id, 'type' => $r->type, 'amount' => self::money($r->amount), 'balance_after' => self::money($r->balance_after),
             'method' => $r->method, 'reference' => $r->reference, 'note' => $r->note, 'override_reason' => $r->override_reason,
             'sale' => $r->sale_id && $sales->has($r->sale_id) ? ['public_id' => $sales[$r->sale_id]->public_id, 'receipt_number' => $sales[$r->sale_id]->receipt_number] : null,
             'return' => $r->return_id && $returns->has($r->return_id) ? ['public_id' => $returns[$r->return_id]] : null,
+            // Repair advance (deposit) entries link their ticket.
+            'repair_ticket' => ($r->repair_ticket_id ?? null) && $tickets->has($r->repair_ticket_id) ? ['public_id' => $tickets[$r->repair_ticket_id]->public_id, 'number' => RepairService::number((int) $tickets[$r->repair_ticket_id]->number)] : null,
             'branch' => $r->branch_id ? ($branches[$r->branch_id] ?? null) : null,
             'actor' => $actors[$r->actor_id] ?? null,
             'created_at' => Carbon::parse($r->created_at, 'UTC')->toIso8601String(),

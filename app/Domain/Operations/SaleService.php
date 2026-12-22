@@ -29,8 +29,14 @@ final class SaleService
 
                     return $this->document($c, $old->public_id, true);
                 }
+                // Repair delivery: the ticket is locked after the branch and before the shift/customer.
+                $repairs = app(RepairService::class);
+                $ticket = empty($data['repair_ticket']) ? null : $repairs->lockForDelivery($c, $data['repair_ticket'], $branch->id);
                 $state = $this->begin($c, $data, $branch, $creditTenders);
                 $this->commit($c, $data, $branch, $warehouse, $hash, $creditTenders, $state);
+                if ($ticket) {
+                    $repairs->deliverBySale($c, $ticket, DB::table('sales')->where('tenant_id', $c->tenant->id)->where('public_id', $data['idempotency_key'])->first(['id', 'public_id', 'receipt_number']));
+                }
 
                 return $this->document($c, $data['idempotency_key'], true);
             }, 3);
@@ -81,6 +87,14 @@ final class SaleService
             return $v;
         };
         $hash = hash('sha256', json_encode($canonical($payload), JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+        if (! empty($data['repair_ticket'])) {
+            // Delivering a repair ticket changes live ticket state; never accepted offline.
+            if (($data['channel'] ?? 'online') === 'offline') {
+                Decimal::fail('repair_ticket', 'Repair tickets can only be delivered online.');
+            }
+            app(Entitlements::class)->authorize($c->tenant->id, 'repairs');
+            $c->authorize('repairs.manage', $branch->id);
+        }
         $creditTenders = array_values(array_filter($data['payments'], fn ($p) => $p['method'] === 'credit'));
         if ($creditTenders) {
             // Credit needs the live, locked customer balance; it can never be taken offline.
@@ -329,6 +343,9 @@ final class SaleService
                 $data['customer']['balance_before'] = bcsub(CustomerCredit::money($entry->balance_after), CustomerCredit::money($entry->amount), 2);
             }
         }
+        // Repair ticket this sale delivered (charges collected at the counter).
+        $ticket = DB::table('repair_tickets')->where('tenant_id', $c->tenant->id)->where('sale_id', $sale->id)->first(['public_id', 'number']);
+        $data['repair_ticket'] = $ticket ? ['public_id' => $ticket->public_id, 'number' => RepairService::number((int) $ticket->number)] : null;
         // Returns made against this sale and how each was refunded.
         $returnService = app(ReturnService::class);
         $returns = DB::table('sale_returns')->where('tenant_id', $c->tenant->id)->where('sale_id', $sale->id)->orderBy('id')->get(['id', 'public_id', 'receipt_number', 'total', 'credit_amount', 'created_at']);

@@ -43,6 +43,9 @@ class ConfigurationTest extends TestCase
         $this->putJson('/api/v1/modules/pos', ['enabled' => false])->assertUnprocessable();
         $this->putJson('/api/v1/modules/receipts', ['enabled' => false])->assertOk();
         $this->putJson('/api/v1/modules/offline_basic', ['enabled' => false])->assertOk();
+        // Repair tickets depend on the POS too.
+        $this->putJson('/api/v1/modules/pos', ['enabled' => false])->assertUnprocessable();
+        $this->putJson('/api/v1/modules/repairs', ['enabled' => false])->assertOk();
         $this->putJson('/api/v1/modules/pos', ['enabled' => false])->assertOk();
         $this->putJson('/api/v1/modules/receipts', ['enabled' => true])->assertUnprocessable();
         $this->assertDatabaseCount('branches', 1);
@@ -84,7 +87,7 @@ class ConfigurationTest extends TestCase
         $branch = DB::table('branches')->where('tenant_id', $this->tenant->id)->first();
         DB::table('user_role_assignments')->insert(['tenant_id' => $this->tenant->id, 'user_id' => $staff->id, 'role_id' => $cashier->id, 'branch_id' => $branch->id]);
         $roles = collect($this->getJson('/api/v1/roles')->assertOk()->json('roles'))->keyBy('name');
-        $this->assertEqualsCanonicalizing(['products.view', 'sales.create', 'sales.view', 'register.open_drawer', 'customers.credit_sell', 'customers.collect'], $roles['Cashier']['permissions']);
+        $this->assertEqualsCanonicalizing(['products.view', 'sales.create', 'sales.view', 'register.open_drawer', 'customers.credit_sell', 'customers.collect', 'repairs.manage'], $roles['Cashier']['permissions']);
         $this->assertArrayNotHasKey('id', $roles['Cashier']);
         $member = collect($this->getJson('/api/v1/members')->assertOk()->json())->firstWhere('public_id', $staff->public_id);
         $this->assertSame([['role' => $cashier->public_id, 'role_name' => 'Cashier', 'branch' => $branch->public_id, 'branch_name' => $branch->name]], $member['assignments']);

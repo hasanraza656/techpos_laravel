@@ -42,7 +42,7 @@ class OperationsController extends Controller
             $b->granted = $allowed($b->id);
 
             return $b;
-        })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view', 'inventory.count'])->isNotEmpty())->values();
+        })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view', 'inventory.count', 'repairs.manage'])->isNotEmpty())->values();
         $ids = $branches->pluck('id');
         $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'address' => ReceiptSettings::branchAddress($b->address), 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
         $map = $branches->keyBy('id');
@@ -60,7 +60,7 @@ class OperationsController extends Controller
 
         $inventory = ['expiry_warning_days' => InventorySettings::warningDays($c->tenant)];
 
-        return ['receipt' => $receipt, 'logo' => $logo, 'default_paper' => $paper, 'inventory_settings' => $inventory, 'branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false]];
+        return ['receipt' => $receipt, 'logo' => $logo, 'default_paper' => $paper, 'inventory_settings' => $inventory, 'branches' => $data, 'warehouses' => $warehouses, 'registers' => $registers, 'shift' => $shift ? ['public_id' => $shift->public_id, 'branch' => $map->get($shift->branch_id)?->public_id, 'register' => DB::table('registers')->where('id', $shift->register_id)->value('public_id'), 'opening_float' => $shift->opening_float, 'expected_cash' => $register->expected($c->tenant->id, $shift->id), 'opened_at' => $shift->opened_at] : null, 'currency' => $c->tenant->currency, 'timezone' => $c->tenant->timezone, 'modules' => ['pos' => $modules['pos']['enabled'] ?? false, 'inventory' => $modules['inventory']['enabled'] ?? false, 'offline_basic' => $modules['offline_basic']['enabled'] ?? false, 'customer_credit' => $modules['customer_credit']['enabled'] ?? false, 'suppliers' => $modules['suppliers']['enabled'] ?? false, 'purchases' => $modules['purchases']['enabled'] ?? false, 'repairs' => $modules['repairs']['enabled'] ?? false]];
     }
 
     public function open(Request $r, TenantContext $c, OperationScope $scope, RegisterService $s)
@@ -196,6 +196,10 @@ class OperationsController extends Controller
         $results = [];
         foreach ($batch['records'] as $index => $record) {
             try {
+                if (! empty($record['repair_ticket'])) {
+                    // Delivering a repair ticket changes live ticket state; only the online sale endpoint accepts it.
+                    throw ValidationException::withMessages(['repair_ticket' => 'Repair tickets can only be delivered online.']);
+                }
                 $validated = Validator::make($record, (new FinalizeSaleRequest)->rules())->validate();
                 $results[] = ['index' => $index, 'id' => $validated['idempotency_key'], 'status' => 'accepted', 'sale' => $s->finalize($c, $validated)];
             } catch (ValidationException $e) {

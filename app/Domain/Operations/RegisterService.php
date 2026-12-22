@@ -65,8 +65,9 @@ final class RegisterService
             $cashRows[$row->return_id] = bcadd($cashRows[$row->return_id] ?? '0.00', $row->method === 'cash' ? (string) $row->amount : '0', 2);
         }
         $refunds = Decimal::sum(DB::table('sale_returns')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->select('id', 'total', 'credit_amount')->cursor()->map(fn ($r) => $cashRows[$r->id] ?? bcsub((string) $r->total, (string) $r->credit_amount, 2)));
-        // Cash khata collections taken into this shift's drawer (ledger amounts are negative).
-        $collections = bcsub('0', Decimal::sum(DB::table('customer_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->where('type', 'payment')->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);
+        // Cash khata collections and repair advances (deposits) taken into this shift's drawer
+        // (ledger amounts are negative).
+        $collections = bcsub('0', Decimal::sum(DB::table('customer_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->whereIn('type', ['payment', 'deposit'])->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);
 
         // Cash paid to suppliers from this shift's drawer (ledger amounts are negative on payment rows).
         $supplierPayments = bcsub('0', Decimal::sum(DB::table('supplier_ledger')->where('tenant_id', $tenant)->where('branch_id', $s->branch_id)->where('shift_id', $shift)->where('type', 'payment')->where('method', 'cash')->select('amount')->cursor()->map(fn ($r) => (string) $r->amount)), 2);

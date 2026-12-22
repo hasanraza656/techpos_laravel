@@ -28,6 +28,8 @@ class FinalizeSaleRequest extends FormRequest
             'payload_version' => 'sometimes|integer|in:1', 'client_occurred_at' => 'required_if:channel,offline|nullable|date|before_or_equal:'.now()->addMinutes(5)->toIso8601String(),
             'cashier' => 'required_with:device_identifier|nullable|uuid',
             'credit_override_reason' => 'nullable|string|min:5|max:500',
+            // Delivery sale of a repair ticket (online only; the sync endpoint rejects it).
+            'repair_ticket' => 'nullable|uuid',
         ];
     }
 }
