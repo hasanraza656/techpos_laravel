@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Domain\Operations\CustomerCredit;
+use App\Domain\Operations\StockCountService;
 use App\Domain\Operations\SupplierLedger;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -83,6 +84,9 @@ class DatabaseSeeder extends Seeder
             $this->defaults('permissions', ['key' => $key], ['module' => 'customers', 'name' => $name, 'description' => $description]);
         }
         foreach (SupplierLedger::PERMISSIONS as $key => [$name, $description]) {
+            $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
+        }
+        foreach (StockCountService::PERMISSIONS as $key => [$name, $description]) {
             $this->defaults('permissions', ['key' => $key], ['module' => explode('.', $key)[0], 'name' => $name, 'description' => $description]);
         }
         foreach (['product' => 'Product', 'customer' => 'Customer', 'sale' => 'Sale', 'cashier' => 'Cashier', 'stock' => 'Stock', 'dashboard' => 'Dashboard', 'settings' => 'Settings', 'subscription' => 'Subscription', 'save' => 'Save changes', 'cancel' => 'Cancel'] as $key => $value) {

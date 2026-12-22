@@ -38,7 +38,7 @@ class OperationsController extends Controller
             $b->granted = $allowed($b->id);
 
             return $b;
-        })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view'])->isNotEmpty())->values();
+        })->filter(fn ($b) => $b->granted->intersect(['products.view', 'sales.create', 'reports.view', 'inventory.view', 'inventory.count'])->isNotEmpty())->values();
         $ids = $branches->pluck('id');
         $data = $branches->map(fn ($b) => ['public_id' => $b->public_id, 'name' => $b->name, 'address' => ReceiptSettings::branchAddress($b->address), 'permissions' => $permissions->filter(fn ($key) => $b->granted->contains($key))->values()]);
         $map = $branches->keyBy('id');

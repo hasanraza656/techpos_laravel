@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\OperationsController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\PurchaseOrderController;
+use App\Http\Controllers\Api\StockCountController;
 use App\Http\Controllers\Api\SupplierController;
 use Illuminate\Support\Facades\Route;
 
@@ -26,6 +27,10 @@ Route::prefix('operations')->group(function () {
     Route::get('goods-receipts', [GoodsReceiptController::class, 'index']);
     Route::get('goods-receipts/{receipt}', [GoodsReceiptController::class, 'show']);
     Route::get('inventory/movements', [OperationsController::class, 'stock']);
+    Route::get('stock-counts', [StockCountController::class, 'index']);
+    Route::get('stock-counts/{count}', [StockCountController::class, 'show']);
+    Route::get('stock-counts/{count}/lines', [StockCountController::class, 'lines']);
+    Route::get('stock-counts/{count}/lookup', [StockCountController::class, 'lookup']);
     Route::get('sales/{sale}', [OperationsController::class, 'document']);
     Route::get('sales', [OperationsController::class, 'sales']);
     Route::get('reports/summary', [OperationsController::class, 'summary']);
@@ -51,6 +56,10 @@ Route::prefix('operations')->group(function () {
         Route::post('purchase-orders/{order}/cancel', [PurchaseOrderController::class, 'cancel']);
         Route::post('goods-receipts', [GoodsReceiptController::class, 'store']);
         Route::post('inventory/adjustments', [OperationsController::class, 'adjustment']);
+        Route::post('stock-counts', [StockCountController::class, 'store']);
+        Route::put('stock-counts/{count}/lines', [StockCountController::class, 'saveLines']);
+        Route::post('stock-counts/{count}/complete', [StockCountController::class, 'complete']);
+        Route::post('stock-counts/{count}/cancel', [StockCountController::class, 'cancel']);
         Route::post('shifts', [OperationsController::class, 'open']);
         Route::post('shifts/{shift}/close', [OperationsController::class, 'close']);
         Route::post('shifts/{shift}/cash-events', [OperationsController::class, 'cash']);
